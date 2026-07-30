@@ -1,0 +1,71 @@
+name: Conduit
+options:
+  bundleIdPrefix: ai.conduit
+  deploymentTarget:
+    macOS: "14.0"
+  xcodeVersion: "15.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    MACOSX_DEPLOYMENT_TARGET: "14.0"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_HARDENED_RUNTIME: YES
+
+packages:
+  GRDB:
+    url: https://github.com/groue/GRDB.swift
+    from: "6.29.0"
+  HotKey:
+    url: https://github.com/soffes/HotKey
+    from: "0.2.0"
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui
+    from: "2.4.0"
+  Highlightr:
+    url: https://github.com/raspu/Highlightr
+    from: "2.2.1"
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    from: "2.6.0"
+
+targets:
+  Conduit:
+    type: application
+    platform: macOS
+    sources:
+      - Conduit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.conduit.app
+        PRODUCT_NAME: Conduit
+        INFOPLIST_FILE: Info.plist
+        CODE_SIGN_ENTITLEMENTS: Conduit.entitlements
+        COMBINE_HIDPI_IMAGES: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../Frameworks"
+        SWIFT_EMIT_LOC_STRINGS: YES
+        GENERATE_INFOPLIST_FILE: NO
+    dependencies:
+      - package: GRDB
+      - package: HotKey
+      - package: MarkdownUI
+      - package: Highlightr
+      - package: Sparkle
+
+  ConduitTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - ConduitTests
+    dependencies:
+      - target: Conduit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.conduit.app.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Conduit.app/Contents/MacOS/Conduit"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+        SWIFT_EMIT_LOC_STRINGS: YES
