@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-08-03T18:09:41Z",
+  "title": "Design System: Conduit",
+  "extensions": {
+    "colorMeta": {
+      "accent-light": {
+        "role": "primary",
+        "displayName": "Work Teal Light",
+        "canonical": "#0D9488"
+      },
+      "accent-dark": {
+        "role": "primary",
+        "displayName": "Work Teal Dark",
+        "canonical": "#2DD4BF"
+      },
+      "bg-light": {
+        "role": "neutral",
+        "displayName": "Rail Paper",
+        "canonical": "#F4F5F7"
+      },
+      "bg-dark": {
+        "role": "neutral",
+        "displayName": "Ink Rail",
+        "canonical": "#0C0D10"
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "Section and onboarding heads"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Chat and descriptions"
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Meta and captions"
+      },
+      "mono": {
+        "displayName": "Mono",
+        "purpose": "Session IDs and ports"
+      }
+    },
+    "shadows": [
+      {
+        "name": "soft-select",
+        "value": "0 1px 2px rgba(15,17,21,0.12)",
+        "purpose": "Selected primary tab pill"
+      }
+    ],
+    "motion": [
+      {
+        "name": "press",
+        "value": "scale 0.97 \u00b7 140ms ease-out",
+        "purpose": "Button press feedback"
+      },
+      {
+        "name": "content",
+        "value": "180ms ease-out opacity (onboarding only)",
+        "purpose": "Step transitions"
+      }
+    ],
+    "breakpoints": []
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Solid teal CTA; min 44pt hit target.",
+      "html": "<button class=\"ds-btn-primary\">Continue</button>",
+      "css": ".ds-btn-primary{background:#0D9488;color:#fff;border:none;border-radius:10px;min-height:44px;padding:10px 14px;font:600 13px system-ui,sans-serif;cursor:pointer}.ds-btn-primary:hover{filter:brightness(1.05)}.ds-btn-primary:active{transform:scale(0.97)}.ds-btn-primary:disabled{opacity:0.55}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Muted track button for Back / secondary.",
+      "html": "<button class=\"ds-btn-secondary\">Skip for now</button>",
+      "css": ".ds-btn-secondary{background:#E8EAEE;color:#0F1115;border:none;border-radius:10px;min-height:44px;padding:10px 14px;font:500 13px system-ui,sans-serif}"
+    },
+    {
+      "name": "Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Elevated surface with hairline border.",
+      "html": "<div class=\"ds-card\">Content</div>",
+      "css": ".ds-card{background:#fff;border:1px solid rgba(15,17,21,0.12);border-radius:12px;padding:12px}"
+    },
+    {
+      "name": "Field",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Muted fill input with teal focus ring.",
+      "html": "<input class=\"ds-field\" placeholder=\"API key\" />",
+      "css": ".ds-field{width:100%;background:rgba(232,234,238,0.65);border:1px solid rgba(15,17,21,0.12);border-radius:10px;padding:9px 10px;font:400 13px system-ui}.ds-field:focus{outline:none;border-color:rgba(13,148,136,0.55);border-width:1.5px}"
+    },
+    {
+      "name": "Primary Tab",
+      "kind": "nav",
+      "refersTo": "tab-primary",
+      "description": "Work/Chat/Actions segment item.",
+      "html": "<button class=\"ds-tab-primary\" data-selected=\"true\">Work</button>",
+      "css": ".ds-tab-primary{flex:1;min-height:32px;border:none;background:transparent;font:600 12px system-ui;color:#5C6370;border-radius:8px;padding:7px}.ds-tab-primary[data-selected=true]{background:#fff;color:#0F1115;box-shadow:0 1px 2px rgba(15,17,21,0.12)}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Quiet Side-rail",
+    "overview": "Conduit is a high-frequency menu-bar companion. Restrained product UI: one teal accent on tinted neutrals, SF Pro, tonal elevation, companion-first hierarchy.",
+    "keyCharacteristics": [
+      "Companion-first hierarchy",
+      "Teal accent sparingly",
+      "Adaptive light/dark",
+      "Soft elevation only",
+      "Calm voice"
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "Teal is the only brand accent.",
+        "section": "colors"
+      },
+      {
+        "name": "The No Pure Black Rule",
+        "body": "Never #000 backgrounds or pure black shadows.",
+        "section": "colors"
+      },
+      {
+        "name": "The Flat-By-Default Rule",
+        "body": "Tonal layers + hairlines; no nested cards.",
+        "section": "elevation"
+      },
+      {
+        "name": "The Fixed Scale Rule",
+        "body": "Fixed type sizes, no fluid hero clamp.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do keep Work and Chat as the primary segment",
+      "Do use teal only for primary action and selection",
+      "Do honor Reduce Motion",
+      "Do put full action audit on Actions"
+    ],
+    "donts": [
+      "Don't use AI-purple gradients or glassmorphism-for-show",
+      "Don't make Advanced equal-weight with Work/Chat",
+      "Don't nest cards or pure black shadows",
+      "Don't add marketing eyebrows or hype copy"
+    ]
+  }
+}

@@ -1,0 +1,161 @@
+import Foundation
+
+// MARK: - Action kinds (allowlist)
+
+enum ActionKind: String, Codable, CaseIterable, Identifiable {
+    case openApp
+    case openURL
+    case revealInFinder
+    case createTextEditDocument
+    case insertTextFrontApp
+    case prepareMailto
+    case copyToClipboard
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .openApp: return "Open application"
+        case .openURL: return "Open URL"
+        case .revealInFinder: return "Reveal in Finder"
+        case .createTextEditDocument: return "Create TextEdit document"
+        case .insertTextFrontApp: return "Insert text (safe apps)"
+        case .prepareMailto: return "Prepare email draft"
+        case .copyToClipboard: return "Copy to clipboard"
+        }
+    }
+
+    var defaultRisk: RiskClass {
+        switch self {
+        case .copyToClipboard: return .r1Prepare
+        case .openApp: return .r1Prepare
+        case .openURL: return .r2Reversible
+        case .revealInFinder: return .r2Reversible
+        case .createTextEditDocument: return .r2Reversible
+        case .insertTextFrontApp: return .r2Reversible
+        case .prepareMailto: return .r3External // external compose surface
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .openApp: return "app.badge"
+        case .openURL: return "link"
+        case .revealInFinder: return "folder"
+        case .createTextEditDocument: return "doc.badge.plus"
+        case .insertTextFrontApp: return "text.insert"
+        case .prepareMailto: return "envelope"
+        case .copyToClipboard: return "doc.on.clipboard"
+        }
+    }
+}
+
+enum ActionRunStatus: String, Codable {
+    case proposed
+    case awaitingApproval
+    case approved
+    case executing
+    case succeeded
+    case failed
+    case cancelled
+    case blocked
+}
+
+struct ActionPayload: Codable, Equatable {
+    var bundleID: String?
+    var urlString: String?
+    var path: String?
+    var text: String?
+    var emailTo: String?
+    var emailSubject: String?
+    var emailBody: String?
+    var appName: String?
+
+    static func openApp(bundleID: String, name: String) -> ActionPayload {
+        ActionPayload(bundleID: bundleID, appName: name)
+    }
+
+    static func url(_ s: String) -> ActionPayload {
+        ActionPayload(urlString: s)
+    }
+
+    static func path(_ s: String) -> ActionPayload {
+        ActionPayload(path: s)
+    }
+
+    static func text(_ s: String) -> ActionPayload {
+        ActionPayload(text: s)
+    }
+
+    static func mailto(to: String, subject: String, body: String) -> ActionPayload {
+        ActionPayload(emailTo: to, emailSubject: subject, emailBody: body)
+    }
+}
+
+struct ConduitAction: Identifiable, Codable, Equatable {
+    var id: String
+    var kind: ActionKind
+    var risk: RiskClass
+    var status: ActionRunStatus
+    var title: String
+    var detail: String
+    var payload: ActionPayload
+    var objectiveID: String?
+    var planStepID: String?
+    var sessionID: String
+    var createdAt: Date
+    var decidedAt: Date?
+    var completedAt: Date?
+    var evidence: String
+    var errorMessage: String?
+    /// Fingerprint of target at proposal time — changes invalidate approval
+    var targetFingerprint: String
+
+    static func propose(
+        kind: ActionKind,
+        title: String,
+        detail: String,
+        payload: ActionPayload,
+        risk: RiskClass? = nil,
+        objectiveID: String?,
+        planStepID: String?,
+        sessionID: String,
+        fingerprint: String
+    ) -> ConduitAction {
+        let r = risk ?? kind.defaultRisk
+        let needsApproval = r == .r2Reversible || r == .r3External || r == .r4High
+        let blocked = r == .r4High
+        return ConduitAction(
+            id: "act_\(UUID().uuidString.prefix(10))",
+            kind: kind,
+            risk: r,
+            status: blocked ? .blocked : (needsApproval ? .awaitingApproval : .approved),
+            title: title,
+            detail: detail,
+            payload: payload,
+            objectiveID: objectiveID,
+            planStepID: planStepID,
+            sessionID: sessionID,
+            createdAt: Date(),
+            decidedAt: needsApproval || blocked ? nil : Date(),
+            completedAt: nil,
+            evidence: "",
+            errorMessage: blocked ? "Blocked by policy" : nil,
+            targetFingerprint: fingerprint
+        )
+    }
+}
+
+enum ActionPolicy {
+    /// Whether this risk may run without a fresh user approval.
+    static func requiresImmediateApproval(_ risk: RiskClass) -> Bool {
+        switch risk {
+        case .r0Observe, .r1Prepare: return false
+        case .r2Reversible, .r3External, .r4High: return true
+        }
+    }
+
+    static func isHardBlocked(_ risk: RiskClass) -> Bool {
+        risk == .r4High
+    }
+}

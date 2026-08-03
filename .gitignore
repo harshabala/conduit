@@ -46,3 +46,17 @@ docs/superpowers/plans/
 .idea/
 .vscode/
 *.iml
+
+# Build products
+dist/
+.build/
+
+# Vendored third-party forks (clone separately; see docs/product/SUPER-FORKS.md)
+vendor/
+
+# Python
+**/__pycache__/
+*.pyc
+
+# Local agent scratch (keep learnings tracked via .superstack if desired)
+.superpowers/sdd/

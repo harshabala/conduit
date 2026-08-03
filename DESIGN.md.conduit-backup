@@ -1,0 +1,192 @@
+---
+name: Conduit
+description: Persistent macOS work companion — calm teal rail, SF Pro, restrained product UI
+colors:
+  accent-light: "#0D9488"
+  accent-dark: "#2DD4BF"
+  accent-soft-light: "#0D948814"
+  accent-soft-dark: "#2DD4BF22"
+  bg-light: "#F4F5F7"
+  bg-dark: "#0C0D10"
+  bg-elevated-light: "#FFFFFF"
+  bg-elevated-dark: "#16181D"
+  bg-muted-light: "#E8EAEE"
+  bg-muted-dark: "#1E2128"
+  fg-light: "#0F1115"
+  fg-dark: "#F2F3F5"
+  fg-secondary-light: "#5C6370"
+  fg-secondary-dark: "#9AA1AD"
+  fg-tertiary-light: "#8B929E"
+  fg-tertiary-dark: "#6B7280"
+  success: "#16A34A"
+  success-dark: "#4ADE80"
+  warning: "#D97706"
+  warning-dark: "#FBBF24"
+  danger: "#DC2626"
+  danger-dark: "#F87171"
+typography:
+  title:
+    fontFamily: ".AppleSystemUIFont, SF Pro, system-ui, sans-serif"
+    fontSize: "18px"
+    fontWeight: 600
+    lineHeight: 1.25
+    letterSpacing: "-0.02em"
+  body:
+    fontFamily: ".AppleSystemUIFont, SF Pro, system-ui, sans-serif"
+    fontSize: "13px"
+    fontWeight: 400
+    lineHeight: 1.4
+  label:
+    fontFamily: ".AppleSystemUIFont, SF Pro, system-ui, sans-serif"
+    fontSize: "11px"
+    fontWeight: 500
+    lineHeight: 1.3
+  mono:
+    fontFamily: "SF Mono, ui-monospace, Menlo, monospace"
+    fontSize: "11px"
+    fontWeight: 400
+rounded:
+  field: "10px"
+  card: "12px"
+  outer: "16px"
+  pill: "999px"
+spacing:
+  space1: "4px"
+  space2: "8px"
+  space3: "12px"
+  space4: "16px"
+  space5: "24px"
+components:
+  button-primary:
+    backgroundColor: "{colors.accent-light}"
+    textColor: "#FFFFFF"
+    rounded: "{rounded.field}"
+    padding: "10px 14px"
+    height: "44px"
+  button-secondary:
+    backgroundColor: "{colors.bg-muted-light}"
+    textColor: "{colors.fg-light}"
+    rounded: "{rounded.field}"
+    padding: "10px 14px"
+    height: "44px"
+  card:
+    backgroundColor: "{colors.bg-elevated-light}"
+    rounded: "{rounded.card}"
+    padding: "12px"
+  field:
+    backgroundColor: "{colors.bg-muted-light}"
+    rounded: "{rounded.field}"
+    padding: "9px 10px"
+---
+
+# Design System: Conduit
+
+## 1. Overview
+
+**Creative North Star: "The Quiet Side-rail"**
+
+Conduit is a high-frequency menu-bar companion. The visual system is **restrained product**: one teal accent on tinted near-neutral surfaces, SF Pro throughout, density tuned for a ~400pt floating panel. Depth comes from tonal layering (bg → elevated → muted) and 1px hairlines, not glass stacks or wide black shadows.
+
+The interface must disappear into the work task. Motion is feedback only (press scale, status). Super/Advanced engines never out-shout Work and Chat.
+
+**Key Characteristics:**
+- Companion-first hierarchy (primary nav vs secondary icons)
+- Teal accent used sparingly for primary action and selection
+- Adaptive light/dark from `ConduitTheme` + system labels
+- Soft elevation only (label-tinted shadow, never pure black)
+- Calm voice and short verb CTAs
+
+## 2. Colors
+
+Restrained strategy: neutrals carry the surface; teal appears on ≤10% of any rail screen.
+
+### Primary
+- **Work Teal Light** (`#0D9488`): Primary buttons, selected chips, key links in light mode.
+- **Work Teal Dark** (`#2DD4BF`): Same role in dark mode (brighter for contrast on charcoal).
+- **Teal Soft**: Accent at ~12% opacity for selected backgrounds and user bubbles.
+
+### Neutral
+- **Rail Paper** (`#F4F5F7` / **Ink Rail** `#0C0D10`): Window/rail surface.
+- **Card Surface** (`#FFFFFF` / `#16181D`): Cards, fields, elevated panels.
+- **Track** (`#E8EAEE` / `#1E2128`): Segment tracks, chips, secondary buttons.
+- **Ink / Fog**: Primary, secondary, tertiary text via system label colors mapped in brand.
+
+### Semantic
+- **Ready green**, **Working amber**, **Error red** — status only, never decorative.
+
+**The One Accent Rule.** Teal is the only brand accent. No purple, no second brand hue on chrome.
+
+**The No Pure Black Rule.** Backgrounds and shadows never use `#000000`. Shadows tint from label color at low opacity.
+
+## 3. Typography
+
+**Display Font:** SF Pro (system)
+**Body Font:** SF Pro (system)
+**Label/Mono Font:** SF Mono for session IDs, ports, risk codes
+
+**Character:** Optical system UI. One family, weight and size carry hierarchy. No display serif, no Inter as a web substitute in native.
+
+### Hierarchy
+- **Title** (600, 17–20px, tight tracking ~-0.02em): Section and onboarding heads.
+- **Body** (400, 13–14px): Chat, form labels content, descriptions.
+- **Label / Caption** (500–600, 11–12px): Meta, secondary, tab labels.
+- **Mono** (400, 10–11px): Technical IDs only.
+
+**The Fixed Scale Rule.** Product UI uses fixed sizes, not fluid clamp heroes.
+
+## 4. Elevation
+
+Tonal layering first: bg < elevated < muted tracks. Borders are separator-color hairlines (~0.55 opacity). Shadows are optional and soft.
+
+### Shadow Vocabulary
+- **Soft select** (`shadow: label @ 0.12, radius 2, y 1`): Selected primary tab pill only.
+- **Panel chrome**: System window shadow on `NSPanel`; content stays flat.
+
+**The Flat-By-Default Rule.** Cards do not stack shadow + thick border. Prefer border + elevated fill. Nested cards are forbidden.
+
+## 5. Components
+
+### Buttons
+- **Shape:** Field radius (10px); min height ~44pt.
+- **Primary:** Solid teal, white label; plain button style for reliable hits in NSPanel.
+- **Secondary:** Muted track fill, primary ink.
+- **Press:** Scale 0.97 / ~140ms ease-out when motion allowed; disabled opacity ~0.55.
+
+### Chips / Tabs
+- **Primary nav:** Segment control — Work · Chat · Actions equal weight.
+- **Secondary:** Icon-only Settings + Advanced (36×36), accent soft when selected.
+- **Identity / status pills:** Capsule, accent soft fill.
+
+### Cards / Containers
+- **Corner:** 12px continuous.
+- **Padding:** 12px (`space3`).
+- **Border:** 1px hairline; no multi-card nesting.
+
+### Inputs / Fields
+- **Style:** Muted fill, field radius, 1px border; focus: accent stroke ~1.5px at ~0.45–0.55 opacity.
+- **Secure fields:** System secure field; never log values.
+
+### Navigation
+- **Header:** Mark + status + objective + identity capsule.
+- **Approval banner:** Warning tint, Approve/Reject inline (not card-in-card).
+
+### Send / Stop
+- **Idle:** Teal circle, up arrow.
+- **Streaming:** Danger fill, stop glyph; always hittable.
+
+## 6. Do's and Don'ts
+
+### Do:
+- **Do** keep Work and Chat as the primary segment; demote Advanced engines to secondary icons.
+- **Do** use teal only for primary action, selection, and brand mark.
+- **Do** honor Reduce Motion (opacity-only or instant press).
+- **Do** put full action audit on Actions; Settings shows summary metrics only.
+- **Do** write calm verbs (“Continue”, “Skip for now”, “Open Actions”).
+
+### Don't:
+- **Don't** use AI-purple gradients, neon glows, or glassmorphism-for-show.
+- **Don't** make Super/Advanced equal-weight with Work/Chat.
+- **Don't** nest cards or use pure black drop shadows.
+- **Don't** add marketing eyebrows, numbered section markers, or hype copy.
+- **Don't** animate panel reopen entrances on a high-frequency rail.
+- **Don't** ship ChatGPT-clone chrome as the product identity.
