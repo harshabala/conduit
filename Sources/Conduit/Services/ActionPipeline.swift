@@ -15,6 +15,18 @@ final class ActionPipeline {
 
     // MARK: - Computer-use consent
 
+    /// Typed CU consent, plus legacy pre-unification rows stored as `.openApp`
+    /// with title/fingerprint identity (safe upgrade path for in-flight approvals).
+    private func isComputerUseConsent(_ action: ConduitAction) -> Bool {
+        if action.kind == .computerUseConsent { return true }
+        if action.kind == .openApp {
+            let titleMatch = action.title.localizedCaseInsensitiveContains("computer use")
+            let fpMatch = action.targetFingerprint.hasPrefix("computer_use|")
+            return titleMatch || fpMatch
+        }
+        return false
+    }
+
     @discardableResult
     func proposeComputerUseApproval(
         on model: AppModel,
@@ -105,8 +117,8 @@ final class ActionPipeline {
     func approveAction(on model: AppModel, id: String) {
         guard let idx = model.actionLog.firstIndex(where: { $0.id == id }) else { return }
 
-        // Computer-use consent (does not execute native ActionExecutor)
-        if model.actionLog[idx].kind == .computerUseConsent {
+        // Computer-use consent (typed or legacy openApp placeholder) — one-shot flag only; never ActionExecutor
+        if isComputerUseConsent(model.actionLog[idx]) {
             model.actionLog[idx].status = .succeeded
             model.actionLog[idx].decidedAt = Date()
             model.actionLog[idx].completedAt = Date()
@@ -146,7 +158,7 @@ final class ActionPipeline {
 
     func rejectAction(on model: AppModel, id: String) {
         guard let idx = model.actionLog.firstIndex(where: { $0.id == id }) else { return }
-        let wasCU = model.actionLog[idx].kind == .computerUseConsent
+        let wasCU = isComputerUseConsent(model.actionLog[idx])
         model.actionLog[idx].status = .cancelled
         model.actionLog[idx].decidedAt = Date()
         model.actionLog[idx].errorMessage = "Rejected by user"

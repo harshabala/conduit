@@ -131,7 +131,8 @@ final class RuntimeManager: ObservableObject {
             promptPreview: text,
             originTab: .chat
         ) {
-            appModel.statusDetail = "Approve computer use in Actions, then send again"
+            // Action UX channel (U6) — do not write runtime statusDetail for CU gate
+            appModel.actionFeedback = "Approve computer use in Actions, then send again"
             return
         }
 

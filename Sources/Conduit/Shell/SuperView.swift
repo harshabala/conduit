@@ -14,6 +14,8 @@ final class SuperPanelModel: ObservableObject {
     @Published var log: String = ""
     @Published var computerUsePrompt: String = "Describe the focused window and suggest the next work step."
 
+    /// Re-applies port/token on the shared sidecar client. RuntimeManager owns mint on start/restart;
+    /// keep a light sync here so Super REST still works if start raced ahead of token publish.
     @MainActor
     private func syncClient(_ client: SidecarHTTPClient, port: Int, token: String) async {
         await client.updatePort(port)
@@ -274,7 +276,8 @@ struct SuperView: View {
                     appModel.setUseHermesEngine(true)
                     appModel.saveSettings() // persist identity selection
                     appModel.selectedTab = .chat
-                    appModel.settingsFlash = "Full agent selected for Chat"
+                    // Rail banner (visible after tab switch); settingsFlash only shows on Settings
+                    appModel.actionFeedback = "Full agent selected for Chat"
                 }
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(ConduitTheme.ink)
