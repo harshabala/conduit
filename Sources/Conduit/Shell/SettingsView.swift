@@ -11,11 +11,23 @@ struct SettingsView: View {
                 sectionHeader("Identity", subtitle: "Used for the next message.")
                 identitySection
 
-                Toggle("Use agent for Chat (Advanced)", isOn: $appModel.useHermesEngine)
-                    .font(.system(size: 12))
-                Toggle("Allow computer use with agent", isOn: $appModel.hermesComputerUse)
-                    .font(.system(size: 12))
-                    .disabled(!appModel.useHermesEngine && appModel.selectedIdentity != .hermes)
+                Toggle(
+                    "Use agent for Chat (Advanced)",
+                    isOn: Binding(
+                        get: { appModel.useHermesEngine },
+                        set: { appModel.setUseHermesEngine($0) }
+                    )
+                )
+                .font(.system(size: 12))
+                Toggle(
+                    "Allow computer use with agent",
+                    isOn: Binding(
+                        get: { appModel.hermesComputerUse },
+                        set: { appModel.setHermesComputerUse($0) }
+                    )
+                )
+                .font(.system(size: 12))
+                .disabled(!appModel.useHermesEngine && appModel.selectedIdentity != .hermes)
 
                 sectionHeader("Work Fast", subtitle: "OpenAI-compatible providers.")
                 ConduitCard {
@@ -70,6 +82,12 @@ struct SettingsView: View {
                 VStack(spacing: 8) {
                     ConduitPrimaryButton(title: "Save settings", systemImage: "checkmark") {
                         appModel.saveSettings()
+                    }
+                    if let flash = appModel.settingsFlash {
+                        Text(flash)
+                            .font(.system(size: 11, weight: .regular))
+                            .foregroundStyle(ConduitTheme.fgSecondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     HStack(spacing: 8) {
                         ConduitSecondaryButton(title: "Restart runtime") {

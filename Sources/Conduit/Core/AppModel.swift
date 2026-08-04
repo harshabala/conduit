@@ -118,8 +118,13 @@ enum IdentityID: String, CaseIterable, Identifiable, Codable {
 }
 
 final class AppModel: ObservableObject {
+    /// Runtime lifecycle/stream only — written by RuntimeManager.
     @Published var status: AppStatus = .starting
     @Published var statusDetail: String = "Starting runtime…"
+    /// Ephemeral UX for actions / work (does not drive StatusDot).
+    @Published var actionFeedback: String? = nil
+    /// Ephemeral UX for settings save (does not drive StatusDot).
+    @Published var settingsFlash: String? = nil
     @Published var selectedTab: RailTab = .work
     @Published var messages: [ChatMessage] = []
     @Published var draft: String = ""
@@ -127,7 +132,7 @@ final class AppModel: ObservableObject {
     @Published var selectedIdentity: IdentityID = .workFast
     @Published var sessionID: String
     @Published var runtimePort: Int = 8742
-    /// Shared with SuperClient; never log.
+    /// Shared with SidecarHTTPClient; never log.
     var runtimeAuthToken: String = ""
 
     @Published var openaiAPIKey: String = ""
@@ -262,14 +267,35 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func persistWorkGraph() {
+    func persistObjectivesAndSessions() {
         store.saveObjectives(objectives)
         store.saveSessions(sessions)
         defaults.set(activeObjectiveID, forKey: activeObjectiveKey)
+    }
+
+    func persistActionAudit() {
         actionStore.save(actionLog)
     }
 
+    /// Work graph + action audit (e.g. terminate, execute success that attaches plan evidence).
+    func persistAllLocalState() {
+        persistObjectivesAndSessions()
+        persistActionAudit()
+    }
+
     // MARK: - Settings
+
+    /// Auto-persist Hermes Chat routing (no Keychain touch).
+    func setUseHermesEngine(_ value: Bool) {
+        useHermesEngine = value
+        defaults.set(value, forKey: hermesEngineKey)
+    }
+
+    /// Auto-persist computer-use-with-agent preference (no Keychain touch).
+    func setHermesComputerUse(_ value: Bool) {
+        hermesComputerUse = value
+        defaults.set(value, forKey: hermesCUKey)
+    }
 
     func saveSettings() {
         defaults.set(selectedIdentity.rawValue, forKey: identityKey)
@@ -291,12 +317,9 @@ final class AppModel: ObservableObject {
             } else {
                 try KeychainStore.shared.set(geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines), account: .gemini)
             }
-            if status != .error {
-                statusDetail = "Settings saved"
-            }
+            settingsFlash = "Settings saved"
         } catch {
-            status = .error
-            statusDetail = "Couldn’t save keys to Keychain"
+            settingsFlash = "Couldn’t save keys to Keychain"
         }
     }
 
@@ -332,26 +355,49 @@ final class AppModel: ObservableObject {
 
     /// Propose R3 approval required before next Hermes computer-use send.
     @discardableResult
-    func proposeComputerUseApproval(promptPreview: String) -> ConduitAction {
+    func proposeComputerUseApproval(
+        promptPreview: String,
+        originTab: RailTab = .chat
+    ) -> ConduitAction {
         let preview = String(promptPreview.prefix(120))
         let action = ConduitAction.propose(
-            kind: .openApp, // placeholder kind for audit; title makes intent clear
+            kind: .computerUseConsent,
             title: "Allow computer use (Hermes + CUA)",
             detail: "One run only. Agent may control UI via Accessibility. Preview: \(preview)",
-            payload: .text(promptPreview),
+            payload: .computerUseConsent(promptPreview: promptPreview, originTab: originTab.rawValue),
             risk: .r3External,
             objectiveID: activeObjectiveID,
             planStepID: activeObjective?.plan.currentStep?.id,
             sessionID: sessionID,
-            fingerprint: "computer_use|\(sessionID)"
+            fingerprint: "computer_use|\(sessionID)|\(originTab.rawValue)"
         )
-        // Force awaiting approval even if kind default differs
+        // Force awaiting approval + R3 (never auto-run)
         var forced = action
         forced.status = .awaitingApproval
         forced.risk = .r3External
         actionLog.insert(forced, at: 0)
-        persistWorkGraph()
+        persistActionAudit()
         return forced
+    }
+
+    /// Returns false if blocked waiting for CU approval (proposed action). true if OK to proceed (with or without CU).
+    func requireComputerUseApprovalIfNeeded(
+        wantCU: Bool,
+        promptPreview: String,
+        originTab: RailTab
+    ) -> Bool {
+        guard wantCU else { return true }
+        if computerUseApprovedForNextRun { return true }
+        _ = proposeComputerUseApproval(promptPreview: promptPreview, originTab: originTab)
+        selectedTab = .actions
+        return false
+    }
+
+    /// Consumes one-shot CU approval when about to dispatch with computer use.
+    func consumeComputerUseApprovalIfNeeded(wantCU: Bool) -> Bool {
+        guard wantCU && computerUseApprovedForNextRun else { return false }
+        computerUseApprovedForNextRun = false
+        return true
     }
 
     // MARK: - Objectives
@@ -366,24 +412,26 @@ final class AppModel: ObservableObject {
             obj.plan.steps[0].status = .inProgress
         }
         objectives.insert(obj, at: 0)
-        resumeObjective(obj.id)
+        resumeObjective(obj.id, persist: false)
         newObjectiveTitle = ""
         newObjectiveOutcome = ""
-        persistWorkGraph()
+        persistObjectivesAndSessions()
         return obj
     }
 
-    func resumeObjective(_ id: String) {
+    func resumeObjective(_ id: String, persist: Bool = true) {
         guard let idx = objectives.firstIndex(where: { $0.id == id }) else { return }
         activeObjectiveID = id
         objectives[idx].lastActiveAt = Date()
         if objectives[idx].status == .draft || objectives[idx].status == .archived {
             objectives[idx].status = .active
         }
-        linkSessionToObjective(id)
+        linkSessionToObjective(id, persist: false)
         defaults.set(id, forKey: activeObjectiveKey)
-        persistWorkGraph()
-        statusDetail = "Objective: \(objectives[idx].title)"
+        if persist {
+            persistObjectivesAndSessions()
+        }
+        actionFeedback = "Objective: \(objectives[idx].title)"
     }
 
     func completeActiveObjective() {
@@ -397,16 +445,16 @@ final class AppModel: ObservableObject {
             }
         }
         objectives[idx].plan.bumpRevision()
-        endCurrentSessionSummary()
-        persistWorkGraph()
+        endCurrentSessionSummary(persist: false)
+        persistObjectivesAndSessions()
     }
 
     func abandonActiveObjective() {
         guard let id = activeObjectiveID,
               let idx = objectives.firstIndex(where: { $0.id == id }) else { return }
         objectives[idx].status = .abandoned
-        endCurrentSessionSummary()
-        persistWorkGraph()
+        endCurrentSessionSummary(persist: false)
+        persistObjectivesAndSessions()
     }
 
     func updateStepStatus(stepID: String, status: PlanStepStatus) {
@@ -431,7 +479,7 @@ final class AppModel: ObservableObject {
         }
         objectives[oIdx].plan.bumpRevision()
         objectives[oIdx].lastActiveAt = Date()
-        persistWorkGraph()
+        persistObjectivesAndSessions()
     }
 
     func regeneratePlan() {
@@ -443,7 +491,7 @@ final class AppModel: ObservableObject {
             objectives[oIdx].plan.steps[0].status = .inProgress
         }
         objectives[oIdx].plan.bumpRevision()
-        persistWorkGraph()
+        persistObjectivesAndSessions()
     }
 
     func addCustomStep(_ description: String) {
@@ -453,10 +501,10 @@ final class AppModel: ObservableObject {
         guard !trimmed.isEmpty else { return }
         objectives[oIdx].plan.steps.append(PlanStep.make(description: trimmed, owner: .user, risk: .r1Prepare))
         objectives[oIdx].plan.bumpRevision()
-        persistWorkGraph()
+        persistObjectivesAndSessions()
     }
 
-    private func linkSessionToObjective(_ objectiveID: String) {
+    private func linkSessionToObjective(_ objectiveID: String, persist: Bool = true) {
         if let sIdx = sessions.firstIndex(where: { $0.id == sessionID }) {
             sessions[sIdx].objectiveID = objectiveID
         } else {
@@ -467,7 +515,9 @@ final class AppModel: ObservableObject {
                 objectives[oIdx].sessionIDs.append(sessionID)
             }
         }
-        persistWorkGraph()
+        if persist {
+            persistObjectivesAndSessions()
+        }
     }
 
     func recordFocusEvent(_ ctx: FocusedAppContext) {
@@ -495,11 +545,11 @@ final class AppModel: ObservableObject {
         }
         // Soft persist occasionally
         if sessions[sIdx].appTimeline.count % 5 == 0 {
-            persistWorkGraph()
+            persistObjectivesAndSessions()
         }
     }
 
-    func endCurrentSessionSummary() {
+    func endCurrentSessionSummary(persist: Bool = true) {
         guard let sIdx = sessions.firstIndex(where: { $0.id == sessionID }) else { return }
         sessions[sIdx].endedAt = Date()
         let objTitle = activeObjective?.title ?? "No objective"
@@ -509,7 +559,9 @@ final class AppModel: ObservableObject {
         sessions[sIdx].outcomeSummary =
             "Objective: \(objTitle). Plan \(done)/\(total) steps done. Apps: \(apps.isEmpty ? "—" : apps)."
         sessions[sIdx].summary = sessions[sIdx].outcomeSummary
-        persistWorkGraph()
+        if persist {
+            persistObjectivesAndSessions()
+        }
     }
 
     // MARK: - Chat
@@ -543,7 +595,7 @@ final class AppModel: ObservableObject {
         if let objID = activeObjectiveID {
             linkSessionToObjective(objID)
         }
-        statusDetail = "New session"
+        actionFeedback = "New session"
     }
 
     // MARK: - Actions (M3)
@@ -569,21 +621,17 @@ final class AppModel: ObservableObject {
             fingerprint: fp
         )
         actionLog.insert(action, at: 0)
-        persistWorkGraph()
+        persistActionAudit()
 
         if action.status == .blocked {
-            status = .error
-            statusDetail = action.errorMessage ?? "Action blocked"
+            actionFeedback = action.errorMessage ?? "Action blocked"
             return action
         }
 
         if action.status == .approved {
             Task { await executeAction(id: action.id) }
         } else {
-            statusDetail = "Approval needed: \(action.title)"
-            if action.risk == .r3External {
-                status = .working
-            }
+            actionFeedback = "Approval needed: \(action.title)"
         }
         return action
     }
@@ -592,16 +640,20 @@ final class AppModel: ObservableObject {
         guard let idx = actionLog.firstIndex(where: { $0.id == id }) else { return }
 
         // Computer-use consent (does not execute native ActionExecutor)
-        if actionLog[idx].title.contains("computer use") {
+        if actionLog[idx].kind == .computerUseConsent {
             actionLog[idx].status = .succeeded
             actionLog[idx].decidedAt = Date()
             actionLog[idx].completedAt = Date()
             actionLog[idx].evidence = "User approved one Hermes computer-use run"
             computerUseApprovedForNextRun = true
-            status = .ready
-            statusDetail = "Computer use approved — send your message now"
-            selectedTab = .chat
-            persistWorkGraph()
+            actionFeedback = "Computer use approved — send your message now"
+            if let raw = actionLog[idx].payload.originTab,
+               let tab = RailTab(rawValue: raw) {
+                selectedTab = tab
+            } else {
+                selectedTab = .chat
+            }
+            persistActionAudit()
             return
         }
 
@@ -616,29 +668,27 @@ final class AppModel: ObservableObject {
             actionLog[idx].status = .cancelled
             actionLog[idx].errorMessage = "Target changed since proposal — re-propose the action"
             actionLog[idx].decidedAt = Date()
-            persistWorkGraph()
-            status = .error
-            statusDetail = "Approval invalidated (target changed)"
+            persistActionAudit()
+            actionFeedback = "Approval invalidated (target changed)"
             return
         }
         actionLog[idx].status = .approved
         actionLog[idx].decidedAt = Date()
-        persistWorkGraph()
+        persistActionAudit()
         Task { await executeAction(id: id) }
     }
 
     func rejectAction(id: String) {
         guard let idx = actionLog.firstIndex(where: { $0.id == id }) else { return }
-        let wasCU = actionLog[idx].title.contains("computer use")
+        let wasCU = actionLog[idx].kind == .computerUseConsent
         actionLog[idx].status = .cancelled
         actionLog[idx].decidedAt = Date()
         actionLog[idx].errorMessage = "Rejected by user"
         if wasCU {
             computerUseApprovedForNextRun = false
         }
-        persistWorkGraph()
-        statusDetail = "Action cancelled"
-        if status == .working { status = .ready }
+        persistActionAudit()
+        actionFeedback = "Action cancelled"
     }
 
     func executeAction(id: String) async {
@@ -647,8 +697,7 @@ final class AppModel: ObservableObject {
             guard self.actionLog[idx].status == .approved || self.actionLog[idx].status == .executing else { return nil }
             self.actionLog[idx].status = .executing
             self.isExecutingAction = true
-            self.status = .working
-            self.statusDetail = "Running: \(self.actionLog[idx].title)"
+            self.actionFeedback = "Running: \(self.actionLog[idx].title)"
             return self.actionLog[idx]
         }
         guard let snapshot else { return }
@@ -662,10 +711,10 @@ final class AppModel: ObservableObject {
                     self.actionLog[i].completedAt = Date()
                     self.attachEvidenceToPlan(action: self.actionLog[i])
                 }
-                self.status = .ready
-                self.statusDetail = evidence
+                self.actionFeedback = evidence
                 self.isExecutingAction = false
-                self.persistWorkGraph()
+                // Success may attach evidence to plan steps (objectives + actions).
+                self.persistAllLocalState()
             }
         } catch {
             await MainActor.run {
@@ -676,10 +725,9 @@ final class AppModel: ObservableObject {
                     self.actionLog[i].evidence =
                         "Failed — manual fallback: \(self.manualFallback(for: self.actionLog[i])). Error: \(error.localizedDescription)"
                 }
-                self.status = .error
-                self.statusDetail = error.localizedDescription
+                self.actionFeedback = error.localizedDescription
                 self.isExecutingAction = false
-                self.persistWorkGraph()
+                self.persistActionAudit()
             }
         }
     }
@@ -711,6 +759,8 @@ final class AppModel: ObservableObject {
             return "Compose the email manually in Mail"
         case .copyToClipboard:
             return "Select and copy the text manually"
+        case .computerUseConsent:
+            return "Approve computer use under Actions, then send or run again"
         }
     }
 

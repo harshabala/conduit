@@ -45,6 +45,10 @@ enum ActionExecutor {
             return try prepareMailto(action.payload)
         case .copyToClipboard:
             return try copyToClipboard(action.payload)
+        case .computerUseConsent:
+            throw ActionExecutorError.blocked(
+                "Computer-use consent is not executable via ActionExecutor"
+            )
         }
     }
 

@@ -42,7 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         appModel.endCurrentSessionSummary()
-        appModel.persistWorkGraph()
+        appModel.persistAllLocalState()
         focusSensor.stop()
         if workMode.isActive {
             workMode.exit(conduitPanel: rail?.panel)

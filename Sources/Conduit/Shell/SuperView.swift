@@ -14,38 +14,25 @@ final class SuperPanelModel: ObservableObject {
     @Published var log: String = ""
     @Published var computerUsePrompt: String = "Describe the focused window and suggest the next work step."
 
-    private let client = SuperClient()
-
     @MainActor
-    func configure(port: Int, token: String) async {
+    private func syncClient(_ client: SidecarHTTPClient, port: Int, token: String) async {
         await client.updatePort(port)
         await client.setAuthToken(token)
     }
 
     @MainActor
-    func refresh(port: Int, token: String) async {
+    func refresh(client: SidecarHTTPClient, port: Int, token: String) async {
         busy = true
         defer { busy = false }
-        await configure(port: port, token: token)
+        await syncClient(client, port: port, token: token)
         do {
-            let data = try await client.dataPublic(path: "/health")
-            if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any],
-               let superObj = obj["super"] as? [String: Any] {
-                if let hermes = superObj["hermes"] as? [String: Any] {
-                    hermesOK = hermes["installed"] as? Bool ?? false
-                    hermesVersion = (hermes["version"] as? String) ?? "—"
-                }
-                if let cua = superObj["cua"] as? [String: Any] {
-                    cuaOK = cua["installed"] as? Bool ?? false
-                }
-                if let df = superObj["dayflow"] as? [String: Any] {
-                    dayflowOK = df["db_exists"] as? Bool ?? false
-                }
-                statusText = "Runtime ready"
-            } else {
-                statusText = "Sidecar up"
-            }
-            await loadDayflow(port: port, token: token)
+            let status = try await client.superStatus()
+            hermesOK = status.hermes?.installed ?? false
+            hermesVersion = status.hermes?.version ?? "—"
+            cuaOK = status.cua?.installed ?? false
+            dayflowOK = status.dayflow?.dbExists ?? false
+            statusText = "Runtime ready"
+            await loadDayflow(client: client, port: port, token: token)
         } catch {
             statusText = "Can't reach runtime. Restart from Settings."
             hermesOK = false
@@ -54,9 +41,9 @@ final class SuperPanelModel: ObservableObject {
     }
 
     @MainActor
-    func loadDayflow(port: Int, token: String) async {
+    func loadDayflow(client: SidecarHTTPClient, port: Int, token: String) async {
         do {
-            await configure(port: port, token: token)
+            await syncClient(client, port: port, token: token)
             let tl = try await client.dayflowTimeline()
             cards = tl.cards ?? []
             dayflowOK = tl.ok == true
@@ -68,36 +55,44 @@ final class SuperPanelModel: ObservableObject {
     }
 
     @MainActor
-    func installCUA(port: Int, token: String) async {
+    func installCUA(client: SidecarHTTPClient, port: Int, token: String) async {
         busy = true
         log = "Installing computer-use driver…"
         defer { busy = false }
         do {
-            await configure(port: port, token: token)
+            await syncClient(client, port: port, token: token)
             let result = try await client.installCUA()
             log = String(describing: result)
-            await refresh(port: port, token: token)
+            await refresh(client: client, port: port, token: token)
         } catch {
             log = "Computer-use driver install failed: \(error.localizedDescription)"
         }
     }
 
     @MainActor
-    func runHermes(port: Int, token: String, computerUse: Bool, appModel: AppModel) async {
-        if computerUse && !appModel.computerUseApprovedForNextRun {
-            _ = appModel.proposeComputerUseApproval(promptPreview: computerUsePrompt)
+    func runHermes(
+        client: SidecarHTTPClient,
+        port: Int,
+        token: String,
+        computerUse: Bool,
+        appModel: AppModel
+    ) async {
+        let wantCU = computerUse
+        if !appModel.requireComputerUseApprovalIfNeeded(
+            wantCU: wantCU,
+            promptPreview: computerUsePrompt,
+            originTab: .superApp
+        ) {
             log = "Approve computer use under Actions, then run again."
-            appModel.selectedTab = .actions
             return
         }
-        let useCU = computerUse && appModel.computerUseApprovedForNextRun
-        if useCU { appModel.computerUseApprovedForNextRun = false }
+        let useCU = appModel.consumeComputerUseApprovalIfNeeded(wantCU: wantCU)
 
         busy = true
         log = "Agent running…"
         defer { busy = false }
         do {
-            await configure(port: port, token: token)
+            await syncClient(client, port: port, token: token)
             let text = try await client.hermesChat(prompt: computerUsePrompt, computerUse: useCU)
             log = text
             appModel.messages.append(
@@ -135,7 +130,13 @@ struct SuperView: View {
             .padding(ConduitTheme.space3)
         }
         .background(ConduitTheme.bg)
-        .task { await panel.refresh(port: appModel.runtimePort, token: appModel.runtimeAuthToken) }
+        .task {
+            await panel.refresh(
+                client: runtime.sidecarClient,
+                port: appModel.runtimePort,
+                token: appModel.runtimeAuthToken
+            )
+        }
     }
 
     private var intro: some View {
@@ -156,7 +157,13 @@ struct SuperView: View {
                     .lineLimit(1)
                 Spacer()
                 Button(panel.busy ? "…" : "Refresh") {
-                    Task { await panel.refresh(port: appModel.runtimePort, token: appModel.runtimeAuthToken) }
+                    Task {
+                        await panel.refresh(
+                            client: runtime.sidecarClient,
+                            port: appModel.runtimePort,
+                            token: appModel.runtimeAuthToken
+                        )
+                    }
                 }
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(ConduitTheme.ink)
@@ -209,22 +216,38 @@ struct SuperView: View {
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-                Toggle("Route Chat through full agent", isOn: $appModel.useHermesEngine)
-                    .font(.system(size: 12))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .onChange(of: appModel.useHermesEngine) { _, _ in appModel.saveSettings() }
+                Toggle(
+                    "Route Chat through full agent",
+                    isOn: Binding(
+                        get: { appModel.useHermesEngine },
+                        set: { appModel.setUseHermesEngine($0) }
+                    )
+                )
+                .font(.system(size: 12))
+                .toggleStyle(.switch)
+                .controlSize(.small)
 
-                Toggle("Allow computer use with agent", isOn: $appModel.hermesComputerUse)
-                    .font(.system(size: 12))
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .disabled(!appModel.useHermesEngine)
-                    .onChange(of: appModel.hermesComputerUse) { _, _ in appModel.saveSettings() }
+                Toggle(
+                    "Allow computer use with agent",
+                    isOn: Binding(
+                        get: { appModel.hermesComputerUse },
+                        set: { appModel.setHermesComputerUse($0) }
+                    )
+                )
+                .font(.system(size: 12))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .disabled(!appModel.useHermesEngine && appModel.selectedIdentity != .hermes)
 
                 if !panel.cuaOK {
                     ConduitSecondaryButton(title: panel.busy ? "Installing…" : "Install computer-use driver") {
-                        Task { await panel.installCUA(port: appModel.runtimePort, token: appModel.runtimeAuthToken) }
+                        Task {
+                            await panel.installCUA(
+                                client: runtime.sidecarClient,
+                                port: appModel.runtimePort,
+                                token: appModel.runtimeAuthToken
+                            )
+                        }
                     }
                     .disabled(panel.busy || !panel.hermesOK)
                 }
@@ -237,6 +260,7 @@ struct SuperView: View {
                 ) {
                     Task {
                         await panel.runHermes(
+                            client: runtime.sidecarClient,
                             port: appModel.runtimePort,
                             token: appModel.runtimeAuthToken,
                             computerUse: appModel.hermesComputerUse,
@@ -247,10 +271,10 @@ struct SuperView: View {
 
                 Button("Use agent in Chat tab") {
                     appModel.selectedIdentity = .hermes
-                    appModel.useHermesEngine = true
-                    appModel.saveSettings()
+                    appModel.setUseHermesEngine(true)
+                    appModel.saveSettings() // persist identity selection
                     appModel.selectedTab = .chat
-                    appModel.statusDetail = "Full agent selected for Chat"
+                    appModel.settingsFlash = "Full agent selected for Chat"
                 }
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(ConduitTheme.ink)
@@ -272,6 +296,7 @@ struct SuperView: View {
                     Button("Refresh") {
                         Task {
                             await panel.loadDayflow(
+                                client: runtime.sidecarClient,
                                 port: appModel.runtimePort,
                                 token: appModel.runtimeAuthToken
                             )

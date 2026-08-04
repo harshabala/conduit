@@ -6,6 +6,14 @@ struct ActionsView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: ConduitTheme.space3) {
+                if let feedback = appModel.actionFeedback {
+                    Text(feedback)
+                        .font(.system(size: 11, weight: .regular))
+                        .foregroundStyle(ConduitTheme.fgSecondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 // 1. Pending approvals (always first when present)
                 if !appModel.pendingApprovals.isEmpty {
                     sectionTitle("Needs your approval")

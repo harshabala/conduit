@@ -35,6 +35,8 @@ struct RailRootView: View {
 
             if let pending = appModel.pendingApprovals.first {
                 approvalBanner(pending)
+            } else if let feedback = appModel.actionFeedback {
+                actionFeedbackBanner(feedback)
             }
 
             tabBar
@@ -115,6 +117,32 @@ struct RailRootView: View {
         .accessibilityElement(children: .contain)
     }
 
+    private func actionFeedbackBanner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(ConduitTheme.mute)
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(ConduitTheme.fgSecondary)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button {
+                appModel.actionFeedback = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(ConduitTheme.mute)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss feedback")
+        }
+        .padding(.horizontal, ConduitTheme.space3)
+        .padding(.vertical, 8)
+        .background(ConduitTheme.canvasSoft)
+        .overlay(Rectangle().frame(height: 1).foregroundStyle(ConduitTheme.hairline), alignment: .bottom)
+    }
+
     private var headerAccessibilityLabel: String {
         var parts: [String] = ["Conduit", appModel.status.rawValue]
         if let title = appModel.activeObjective?.title, !title.isEmpty {
@@ -132,13 +160,24 @@ struct RailRootView: View {
 
     private var header: some View {
         HStack(spacing: 10) {
-            ZStack {
-                Circle()
-                    .strokeBorder(ConduitTheme.outline, lineWidth: 1)
-                    .frame(width: 32, height: 32)
-                Image(systemName: "bolt.horizontal")
-                    .font(.system(size: 13, weight: .regular))
-                    .foregroundStyle(ConduitTheme.ink)
+            Group {
+                if let mark = BrandAssets.appMark(pointSize: BrandAssets.railMarkPoints) {
+                    Image(nsImage: mark)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: BrandAssets.railMarkPoints, height: BrandAssets.railMarkPoints)
+                        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                } else {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(ConduitTheme.outline, lineWidth: 1)
+                            .frame(width: BrandAssets.railMarkPoints, height: BrandAssets.railMarkPoints)
+                        Image(systemName: "bolt.horizontal")
+                            .font(.system(size: 16, weight: .regular))
+                            .foregroundStyle(ConduitTheme.ink)
+                    }
+                }
             }
             .accessibilityHidden(true)
 

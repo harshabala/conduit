@@ -10,6 +10,8 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
     case insertTextFrontApp
     case prepareMailto
     case copyToClipboard
+    /// R3 consent gate for Hermes computer-use; never executed by ActionExecutor.
+    case computerUseConsent
 
     var id: String { rawValue }
 
@@ -22,6 +24,7 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .insertTextFrontApp: return "Insert text (safe apps)"
         case .prepareMailto: return "Prepare email draft"
         case .copyToClipboard: return "Copy to clipboard"
+        case .computerUseConsent: return "Computer use consent"
         }
     }
 
@@ -34,6 +37,7 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .createTextEditDocument: return .r2Reversible
         case .insertTextFrontApp: return .r2Reversible
         case .prepareMailto: return .r3External // external compose surface
+        case .computerUseConsent: return .r3External
         }
     }
 
@@ -46,6 +50,7 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .insertTextFrontApp: return "text.insert"
         case .prepareMailto: return "envelope"
         case .copyToClipboard: return "doc.on.clipboard"
+        case .computerUseConsent: return "desktopcomputer"
         }
     }
 }
@@ -70,6 +75,14 @@ struct ActionPayload: Codable, Equatable {
     var emailSubject: String?
     var emailBody: String?
     var appName: String?
+    /// Rail tab that proposed computer-use consent (`RailTab.rawValue`).
+    var originTab: String?
+
+    enum CodingKeys: String, CodingKey {
+        case bundleID, urlString, path, text
+        case emailTo, emailSubject, emailBody, appName
+        case originTab = "origin_tab"
+    }
 
     static func openApp(bundleID: String, name: String) -> ActionPayload {
         ActionPayload(bundleID: bundleID, appName: name)
@@ -89,6 +102,10 @@ struct ActionPayload: Codable, Equatable {
 
     static func mailto(to: String, subject: String, body: String) -> ActionPayload {
         ActionPayload(emailTo: to, emailSubject: subject, emailBody: body)
+    }
+
+    static func computerUseConsent(promptPreview: String, originTab: String) -> ActionPayload {
+        ActionPayload(text: promptPreview, originTab: originTab)
     }
 }
 

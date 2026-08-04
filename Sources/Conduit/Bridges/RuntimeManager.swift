@@ -3,16 +3,19 @@ import ConduitCore
 
 final class RuntimeManager: ObservableObject {
     private weak var appModel: AppModel?
-    private var client: RuntimeClient
+    private var client: SidecarHTTPClient
     private var process: Process?
     private var healthTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
     private var authToken: String = ""
     private var ownedPort: Int = 8742
 
+    /// Shared sidecar HTTP client (health, SSE chat, Super REST). Token/port set at start.
+    var sidecarClient: SidecarHTTPClient { client }
+
     init(port: Int = 8742) {
         ownedPort = port
-        client = RuntimeClient(port: port)
+        client = SidecarHTTPClient(port: port)
     }
 
     func attach(appModel: AppModel) {
@@ -106,12 +109,14 @@ final class RuntimeManager: ObservableObject {
             return
         }
 
-        // Computer-use requires pending R3 approval
+        // Computer-use requires pending R3 approval (shared preflight)
         let wantCU = usingHermes && appModel.hermesComputerUse
-        if wantCU && !appModel.computerUseApprovedForNextRun {
-            _ = appModel.proposeComputerUseApproval(promptPreview: text)
+        if !appModel.requireComputerUseApprovalIfNeeded(
+            wantCU: wantCU,
+            promptPreview: text,
+            originTab: .chat
+        ) {
             appModel.statusDetail = "Approve computer use in Actions, then send again"
-            appModel.selectedTab = .actions
             return
         }
 
@@ -124,11 +129,8 @@ final class RuntimeManager: ObservableObject {
             ? (wantCU ? "Agent + computer use…" : "Full agent…")
             : "Using \(appModel.effectiveIdentity.displayName)"
 
-        // Consume one-shot CU approval
-        let useCU = wantCU && appModel.computerUseApprovedForNextRun
-        if useCU {
-            appModel.computerUseApprovedForNextRun = false
-        }
+        // Consume one-shot CU approval at successful dispatch
+        let useCU = appModel.consumeComputerUseApprovalIfNeeded(wantCU: wantCU)
 
         var history: [ChatTurnDTO] = appModel.messages.compactMap { msg in
             switch msg.role {
