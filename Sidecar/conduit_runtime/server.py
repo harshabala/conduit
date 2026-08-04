@@ -85,6 +85,79 @@ def http_json(method: str, url: str, headers: Dict[str, str], body: Optional[dic
     return urllib.request.urlopen(req, context=ctx, timeout=120)
 
 
+def emit_text_as_deltas(wfile, text: str, chunk: int = 80) -> None:
+    """Emit fixed-size assistant.delta frames (Hermes fake stream)."""
+    if chunk <= 0:
+        chunk = 80
+    for i in range(0, len(text), chunk):
+        wfile.write(sse("assistant.delta", {"text": text[i : i + chunk]}))
+        wfile.flush()
+
+
+def stream_upstream_sse(
+    wfile,
+    url: str,
+    headers: Dict[str, str],
+    body: dict,
+    extract_delta,
+    *,
+    stop_on_done: bool = False,
+) -> str:
+    """Shared upstream SSE control flow: read lines, emit deltas, complete or error.
+
+    Providers differ only via request construction and `extract_delta(obj) -> Optional[str]`
+    (or iterable of delta strings). OpenAI adapters pass stop_on_done=True for [DONE].
+    """
+    full: List[str] = []
+    try:
+        with http_json("POST", url, headers, body) as resp:
+            while True:
+                raw = resp.readline()
+                if not raw:
+                    break
+                line = raw.decode("utf-8", errors="replace").strip()
+                if not line or line.startswith(":"):
+                    continue
+                if line.startswith("data:"):
+                    data = line[5:].strip()
+                    if not data:
+                        continue
+                    if stop_on_done and data == "[DONE]":
+                        break
+                    try:
+                        obj = json.loads(data)
+                    except json.JSONDecodeError:
+                        continue
+                    extracted = extract_delta(obj)
+                    if extracted is None:
+                        continue
+                    if isinstance(extracted, str):
+                        deltas = [extracted] if extracted else []
+                    else:
+                        deltas = list(extracted)
+                    for delta in deltas:
+                        if not delta:
+                            continue
+                        full.append(delta)
+                        wfile.write(sse("assistant.delta", {"text": delta}))
+                        wfile.flush()
+    except urllib.error.HTTPError as e:
+        err = e.read().decode("utf-8", errors="replace")
+        wfile.write(sse("runtime.error", {"code": f"http_{e.code}", "message": redact(err)[:500]}))
+        wfile.write(sse("done"))
+        return ""
+    except Exception as e:
+        wfile.write(sse("runtime.error", {"code": "upstream", "message": redact(str(e))}))
+        wfile.write(sse("done"))
+        return ""
+
+    text = "".join(full)
+    wfile.write(sse("assistant.completed", {"text": text}))
+    wfile.write(sse("done"))
+    wfile.flush()
+    return text
+
+
 def stream_openai(messages: List[dict], creds: dict, wfile) -> str:
     api_key = creds.get("openai_api_key") or ""
     base = (creds.get("openai_base_url") or "https://api.openai.com/v1").rstrip("/")
@@ -105,47 +178,14 @@ def stream_openai(messages: List[dict], creds: dict, wfile) -> str:
         "Authorization": f"Bearer {api_key}",
         "Accept": "text/event-stream",
     }
-    full = []
-    try:
-        with http_json("POST", url, headers, body) as resp:
-            while True:
-                raw = resp.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or line.startswith(":"):
-                    continue
-                if line.startswith("data:"):
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        obj = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    choices = obj.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = (choices[0].get("delta") or {}).get("content")
-                    if delta:
-                        full.append(delta)
-                        wfile.write(sse("assistant.delta", {"text": delta}))
-                        wfile.flush()
-    except urllib.error.HTTPError as e:
-        err = e.read().decode("utf-8", errors="replace")
-        wfile.write(sse("runtime.error", {"code": f"http_{e.code}", "message": redact(err)[:500]}))
-        wfile.write(sse("done"))
-        return ""
-    except Exception as e:
-        wfile.write(sse("runtime.error", {"code": "upstream", "message": redact(str(e))}))
-        wfile.write(sse("done"))
-        return ""
 
-    text = "".join(full)
-    wfile.write(sse("assistant.completed", {"text": text}))
-    wfile.write(sse("done"))
-    wfile.flush()
-    return text
+    def extract_delta(obj: dict) -> Optional[str]:
+        choices = obj.get("choices") or []
+        if not choices:
+            return None
+        return (choices[0].get("delta") or {}).get("content")
+
+    return stream_upstream_sse(wfile, url, headers, body, extract_delta, stop_on_done=True)
 
 
 def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
@@ -178,49 +218,15 @@ def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
         "Content-Type": "application/json",
         "Accept": "text/event-stream",
     }
-    full = []
-    try:
-        with http_json("POST", url, headers, body) as resp:
-            while True:
-                raw = resp.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or line.startswith(":"):
-                    continue
-                if line.startswith("data:"):
-                    data = line[5:].strip()
-                    if not data:
-                        continue
-                    try:
-                        obj = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    cands = obj.get("candidates") or []
-                    if not cands:
-                        continue
-                    parts = ((cands[0].get("content") or {}).get("parts")) or []
-                    for part in parts:
-                        delta = part.get("text")
-                        if delta:
-                            full.append(delta)
-                            wfile.write(sse("assistant.delta", {"text": delta}))
-                            wfile.flush()
-    except urllib.error.HTTPError as e:
-        err = e.read().decode("utf-8", errors="replace")
-        wfile.write(sse("runtime.error", {"code": f"http_{e.code}", "message": redact(err)[:500]}))
-        wfile.write(sse("done"))
-        return ""
-    except Exception as e:
-        wfile.write(sse("runtime.error", {"code": "upstream", "message": redact(str(e))}))
-        wfile.write(sse("done"))
-        return ""
 
-    text = "".join(full)
-    wfile.write(sse("assistant.completed", {"text": text}))
-    wfile.write(sse("done"))
-    wfile.flush()
-    return text
+    def extract_delta(obj: dict):
+        cands = obj.get("candidates") or []
+        if not cands:
+            return None
+        parts = ((cands[0].get("content") or {}).get("parts")) or []
+        return [part.get("text") for part in parts if part.get("text")]
+
+    return stream_upstream_sse(wfile, url, headers, body, extract_delta)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -382,10 +388,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = hermes_chat(prompt, computer_use=computer_use)
                     text = result.get("text") or result.get("error") or "No response"
                     # Fake stream for UI
-                    chunk = 80
-                    for i in range(0, len(text), chunk):
-                        self.wfile.write(sse("assistant.delta", {"text": text[i : i + chunk]}))
-                        self.wfile.flush()
+                    emit_text_as_deltas(self.wfile, text, chunk=80)
                     if result.get("ok"):
                         self.wfile.write(sse("assistant.completed", {"text": text}))
                     else:
