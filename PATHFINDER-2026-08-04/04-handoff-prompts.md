@@ -1,275 +1,176 @@
-# Pathfinder Handoff Prompts — Conduit
+# Pathfinder Handoff Prompts — Conduit (post-unify residual)
 
 **Date:** 2026-08-04  
-**Usage:** Copy each fenced block into `/make-plan` (then `/do` when ready).  
-**Evidence:** `PATHFINDER-2026-08-04/02-duplication-report.md`, `03-unified-proposal.md`, flowcharts in `01-flowcharts/`.  
-**Do not implement from this file alone** — plan first.
+**Usage:** Copy a fenced block into `/make-plan` then `/do`.  
+**Evidence:** `02-duplication-report.md`, `03-unified-proposal.md`, `01-flowcharts/*`  
+**Prior pack:** Pre-unify prompts in `PATHFINDER-2026-08-04-pre-unify/` are **obsolete**.
 
 ---
 
-## U1 — Unify Sidecar HTTP client
+## U1 — Hermes transcript + optional preamble
 
 ```
-/make-plan Unify Conduit loopback HTTP into one SidecarHTTPClient
+/make-plan Unify Super agent transcript write with Chat helpers
 
 ## Goal
-Merge RuntimeClient + SuperClient base into a single actor that owns port, token, URLSession, and applyAuth (Bearer + X-Conduit-Token). Keep SSE streamMessage and Super REST as methods on that client. SuperView must stop private reconfigure-every-call and stop manual /health JSON parse.
+Super must not raw-append ChatMessage. Use AppModel helpers (append user optional + assistant agent result). Optionally inject workContextPreamble for Super hermesChat like Chat send.
 
-## Target component
-- Single entry: Sources/Conduit/Bridges/SidecarHTTPClient.swift (or rename RuntimeClient and delete SuperClient)
-- Lifecycle owner: RuntimeManager mints token once and sets client auth/port (today RuntimeManager.swift:32-36)
+## Target
+- AppModel.appendAgentResult(prompt:result:) or use existing beginAssistant + set content
+- SuperView.swift:109-111 rewrite
 
-## Call sites to rewrite
-- RuntimeClient.swift:22-105 (actor, health, streamMessage, applyAuth)
-- SuperClient.swift:83-161 (duplicate actor, applyAuth, superStatus, dayflow, cua install, hermesChat)
-- SuperView.swift:17-100 (private SuperClient; configure on every refresh/loadDayflow/installCUA/runHermes)
-- SuperView.swift:31-47 (manual dataPublic("/health") parse → use typed superStatus only)
-- RuntimeManager.swift:18-24 attach + any client type references
-- Any tests that reference RuntimeClient only
-
-## Flowcharts
-- PATHFINDER-2026-08-04/01-flowcharts/F5-chat-runtime.md
-- PATHFINDER-2026-08-04/01-flowcharts/F7-super-advanced.md
-
-## Acceptance
-- One applyAuth implementation
-- SuperView uses typed superStatus(); SuperClient.swift deleted or reduced to typealiases
-- Chat SSE path unchanged behaviorally
-- Super dayflow / CUA install / hermesChat still work
-
-## Anti-patterns (reject)
-- Protocol with two conforming clients “for flexibility”
-- Feature-flagging both clients
-- Registry/factory of HTTP transports
-```
-
----
-
-## U2 — Shared Hermes preflight
-
-```
-/make-plan Single Hermes computer-use preflight for Chat and Super
-
-## Goal
-One preflight used by RuntimeManager.sendCurrentDraft and SuperView.runHermes: if Hermes+CU and !computerUseApprovedForNextRun → proposeComputerUseApproval and abort; on send/run consume one-shot flag exactly once.
-
-## Target component
-- AppModel.requireComputerUseApprovalIfNeeded() -> Bool  (or HermesPreflight helper)
-- Callers: RuntimeManager.swift:109-131 and SuperView.swift:87-94
-
-## Call sites to rewrite
-- RuntimeManager.swift:109-131 (inline gate + consume at 127-131)
-- SuperView.swift:87-94 (duplicate gate)
-- Ensure consume only on successful dispatch (match current Chat behavior)
-
-## Flowcharts
-- F5-chat-runtime.md
-- F7-super-advanced.md
-- F6-actions-executor.md (consent propose)
-
-## Acceptance
-- No duplicated if wantCU && !approved blocks
-- Both paths still use same AppModel flag and proposeComputerUseApproval
+## Call sites
+- SuperView.swift runHermes success path (~109-111)
+- RuntimeManager.swift:142-144 reference pattern
+- Cite: 01-flowcharts/F5-chat-runtime.md, F7-super-advanced.md
 
 ## Anti-patterns
-- Third gate in ActionExecutor
-- Different approval semantics for Super vs Chat
+- Do not remove Super REST hermes path
+- Do not invent second messages array
 ```
 
 ---
 
-## U3 — Typed computer-use consent + origin tab
+## U2 — Shared server SSE stream loop
 
 ```
-/make-plan Typed computer-use consent action (delete title string match)
+/make-plan Extract stream_upstream_sse shared by stream_openai and stream_gemini
 
 ## Goal
-Stop identifying CU consent via title.contains("computer use"). Use ActionKind.computerUseConsent or isComputerUseConsent flag set at propose. On approve, set computerUseApprovedForNextRun and restore origin tab (.chat or .superApp) instead of always .chat.
+One loop for missing_key / HTTPError / readline data: / delta emit / completed / done. Provider adapters only for URL body and delta extract.
 
-## Target component
-- ActionDomain + AppModel.proposeComputerUseApproval / approveAction / rejectAction
+## Target
+- Sidecar/conduit_runtime/server.py
 
-## Call sites to rewrite
-- AppModel.swift:335-354 proposeComputerUseApproval (set typed kind/flag + origin tab in payload or side field)
-- AppModel.swift:595-605 approveAction title match → typed; tab routing
-- AppModel.swift:632-638 rejectAction title match
-- RuntimeManager.swift:109-115 and SuperView.swift:87-91 (pass origin when proposing)
-
-## Flowcharts
-- F6-actions-executor.md
-- F7-super-advanced.md (risk: approve jumps to Chat)
-
-## Acceptance
-- No string match on "computer use"
-- Approving from Super returns to Super (or leaves user ready to re-run Super)
-- R3 awaiting still required; still one-shot flag
+## Call sites
+- stream_openai server.py:88-148
+- stream_gemini server.py:151-223
+- Optional hermes fake chunks use emit_text_as_deltas
+- Cite: 01-flowcharts/F5-chat-runtime.md
 
 ## Anti-patterns
-- Soft matching localized title strings
-- Auto-execute CU without approval
+- Do not merge OpenAI and Gemini wire formats into one parser without adapters
 ```
 
 ---
 
-## U4 — Hermes settings commit policy (+ optional shared controls)
+## U3 — Redaction pattern parity
 
 ```
-/make-plan One commit policy for Hermes toggles in Settings and Super
+/make-plan Sync SECRET_PATTERNS with LogRedactor; rename CU truncate
 
 ## Goal
-Same prefs useHermesEngine and hermesComputerUse must not auto-save in Super and manual-save in Settings. Prefer: boolean prefs auto-persist via AppModel setters; explicit Save remains for API keys/models/base URL.
+Python server.py SECRET_PATTERNS include api[_-]?key= style like LogRedactor.swift. Rename redactedCUPreview → truncatedCUPreview.
 
-## Target component
-- AppModel.setUseHermesEngine / setHermesComputerUse (or saveSettings split)
-- SettingsView.swift:14-18 and SuperView.swift:212-223
-
-## Call sites to rewrite
-- SettingsView.swift:14-18 (wire setters that persist)
-- SuperView.swift:216-223 onChange saveSettings (route through same setters; remove redundant save if setter saves)
-- SettingsView.swift:71-72 Save settings (keys/models; may still call full saveSettings)
-- OnboardingView save paths can stay (keys)
-
-## Flowcharts
-- F8-settings-credentials.md
-- F7-super-advanced.md
-
-## Acceptance
-- Toggling Hermes in either surface persists immediately and reloads after restart
-- No double-save thrash; no Settings toggle that vanishes until Save
+## Call sites
+- Sources/ConduitCore/LogRedactor.swift:15-29
+- Sidecar/conduit_runtime/server.py:56-67
+- ActionPipeline.swift:31-35
 
 ## Anti-patterns
-- Keeping two UX policies “just in case”
-- Auto-saving API key keystrokes without Save (keys stay explicit)
+- Do not log full secrets
+- Do not remove truncation of CU audit text
 ```
 
 ---
 
-## U5 — Shared App Support JSON + honest persist
+## U4 — One superStatus + one client error type
 
 ```
-/make-plan Shared Application Support JSON helper and split persistWorkGraph
+/make-plan Single superStatus path and RuntimeClientError for Super REST
 
 ## Goal
-Deduplicate ObjectiveStore and ActionStore encoder/AS-root/silent-I/O. Rename persistWorkGraph so it does not silently mean “also actions”. Batch nested multi-persist on create/resume (helpers take persist: Bool or dirty flag).
+Pick one: only GET /v1/super/status OR only nested health super. Map Super data/post failures to RuntimeClientError.
 
-## Target component
-- Services/AppSupportJSON.swift (or similar)
-- AppModel.persistObjectivesAndSessions / persistActionAudit / persistAllLocalState
-- ObjectiveStore.swift, ActionStore.swift
-
-## Call sites to rewrite
-- ObjectiveStore.swift:4-56
-- ActionStore.swift:3-38
-- AppModel.swift:265-269 persistWorkGraph
-- All call sites of persistWorkGraph (grep): createObjective, resumeObjective, linkSession, plan mutations, actions, AppDelegate terminate, recordFocusEvent soft persist
-- create/resume nested persists AppModel.swift:360-385, 459-470
-
-## Flowcharts
-- F3-work-graph.md
-- F6-actions-executor.md
-
-## Acceptance
-- One shared load/save helper
-- Terminate still persists work + actions
-- createObjective does not write JSON 3× for one click
+## Call sites
+- SidecarHTTPClient.swift:198-207, 234-263
+- SuperView refresh uses superStatus only (already typed)
+- server.py:267-281, 313-314
 
 ## Anti-patterns
-- Generic “repository framework”
-- Merging objectives and actions into one schema
+- Do not keep dual decode forever
+- Do not reintroduce SuperClient
 ```
 
 ---
 
-## U6 — Split status channels
+## U5 — Super drop per-call port/token
 
 ```
-/make-plan Separate runtime status from action/settings statusDetail bus
+/make-plan SuperView methods take SidecarHTTPClient only; RuntimeManager owns auth
 
 ## Goal
-AppStatus + runtime detail only written by RuntimeManager lifecycle/stream. Actions and settings must not clobber runtime readiness text. Super engine pills stay local to SuperPanelModel.
+Remove syncClient(port:token:) from every Super call. Configure client only when RuntimeManager mints/restarts. Super refresh(client:) only.
 
-## Target component
-- AppModel.runtimeDetail (or keep statusDetail for runtime only)
-- Optional ephemeral settingsFlash / action feedback field
-- Rail header StatusDot binds to runtime only (RailRootView.swift:162-166)
-
-## Call sites to rewrite
-- All statusDetail assignments in AppModel actions (552-685), saveSettings (294-296), SuperView (253)
-- RuntimeManager.swift statusDetail writes (keep as runtime)
-- MenuBarController.swift:60-66 (show runtime; approval count already separate)
-
-## Flowcharts
-- F1-app-shell.md
-- F5-chat-runtime.md
-- F6-actions-executor.md
-
-## Acceptance
-- After action success, header still reflects runtime Ready/Error correctly
-- Settings saved does not look like runtime failure
+## Call sites
+- SuperView.swift:20-28, 32-35, 52-54, 66-71, 81-106
+- RuntimeManager.swift:15-16, 36-43
+- Cite: F7-super-advanced.md
 
 ## Anti-patterns
-- Status provider registry
-- Logging every detail to one infinite scroll
+- Do not setAuthToken("") from Super
+- Do not mint second token
 ```
 
 ---
 
-## U7 — Deepen AppModel into services
+## U6 — Session mint + WorkGraph transaction + AX helper
 
 ```
-/make-plan Extract WorkGraphService, ActionPipeline, CredentialsStore behind thin AppModel
+/make-plan CredentialsStore.mintSessionID; WorkGraph mutateActive; AXHelpers.focusedWindow
 
 ## Goal
-Move domain method bodies off AppModel into deep modules while AppModel remains the SwiftUI ObservableObject façade. Do after U3/U5 so action/persist shapes are stable.
+1. mintSessionID used by ensureSessionID and AppModel.newSession
+2. mutateActiveObjective helper for updateStepStatus/addCustomStep/regeneratePlan; persist only in persist()
+3. AXHelpers.focusedWindow(pid:) used by FocusSensor and WorkModeController
 
-## Target component
-- WorkGraphService — from AppModel work APIs 360-470 + ObjectiveStore
-- ActionPipeline — from AppModel 335-715 + ActionExecutor + ActionStore
-- CredentialsStore — from loadPersisted/saveSettings/identityConfigured + KeychainStore
-
-## Call sites to rewrite
-- AppModel.swift methods listed above become forwarders
-- Shell views can keep binding to AppModel (no mass UI rewrite required in v1)
-- Within-feature: plan mutate helper, seed first inProgress, ActionPolicy wire-or-delete, Keychain persist loop
-
-## Flowcharts
-- F3, F6, F8, 00-features.md cross-cutting AppModel hub
-
-## Acceptance
-- Behavior unchanged for create objective, propose/approve action, save keys
-- AppModel.swift shrinks; services unit-testable without full shell
+## Call sites
+- CredentialsStore.swift:100-107, AppModel.swift:414-418
+- WorkGraphService.swift:79-123, 20-24, 48
+- FocusSensor.swift:95-102, WorkModeController.swift:103-140
+- Cite: F3-work-graph.md, F4-focus-workmode.md, F5-chat-runtime.md
 
 ## Anti-patterns
-- Introducing DI container / protocol for every service on day one
-- Rewriting all SwiftUI to bypass AppModel in the same PR
-- Keeping dual implementations of each method during migration (delete old body)
+- Do not merge objectives and actions schemas
+- Do not pull AX into sidecar
 ```
 
 ---
 
-## Optional small cleanups (batch into nearest plan)
+## U7 — Drop legacy CU openApp match
 
 ```
-/make-plan Small Pathfinder within-feature cleanups for Conduit
+/make-plan Remove legacy computer-use openApp title/fingerprint match
 
-Bundle with related PRs:
-1. MenuBarController: rebuild menu on only one of menuNeedsUpdate or menuWillOpen (MenuBarController.swift:47-52)
-2. RailPanelController panel color from ConduitTheme canvas constant (RailPanelController.swift:87, ConduitTheme.swift:11)
-3. OnboardingView: single leaveConnectStep for skip + advance (OnboardingView.swift:366-389)
-4. FocusSensor + WorkModeController: shared AX focused window helper
-5. server.py: shared stream_upstream_sse for stream_openai and stream_gemini (server.py:86-221)
-6. RuntimeManager.finishStream helper for cancel/success/error (RuntimeManager.swift:77-206)
-7. SuperView.append agent result via AppModel helper not raw messages.append (SuperView.swift:103-105)
+## Goal
+isComputerUseConsent is only kind == .computerUseConsent. Optional one-time load migration rewrites old rows.
 
-Cite PATHFINDER-2026-08-04/02-duplication-report.md section B.
-Anti-patterns: drive-by refactors outside these sites; new abstraction for single-use helpers.
+## Call sites
+- ActionPipeline.swift:45-52
+- Cite: F6-actions-pipeline.md
+
+## Anti-patterns
+- Do not break typed CU approve
+- Do not reintroduce title-only primary path
+```
+
+---
+
+## U8 — Shell polish (optional)
+
+```
+/make-plan Menu single rebuild hook + theme canvas NSColor
+
+## Call sites
+- MenuBarController.swift:47-53
+- RailPanelController.swift:86-87, ConduitTheme.swift:10-11
+- Cite: F1-app-shell.md
 ```
 
 ---
 
 ## Suggested order
 
-1. U1 → U3 → U2 → U4 → U5 → U6 → U7  
-2. Optional cleanups anytime after their parent system is stable  
+U5 → U2 → U3 → U1 → U4 → U6 → U7 → U8
 
-Pathfinder ends here. Implementation starts only when you run `/make-plan` (and later `/do`) on a prompt above.
+Pathfinder ends here — no product implementation in this skill.
