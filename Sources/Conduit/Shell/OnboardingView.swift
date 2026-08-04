@@ -61,13 +61,24 @@ struct OnboardingView: View {
 
     private var welcomeStep: some View {
         VStack(alignment: .leading, spacing: ConduitTheme.space4) {
-            ZStack {
-                Circle()
-                    .strokeBorder(ConduitTheme.outline, lineWidth: 1)
-                    .frame(width: 64, height: 64)
-                Image(systemName: "bolt.horizontal")
-                    .font(.system(size: 26, weight: .regular))
-                    .foregroundStyle(ConduitTheme.ink)
+            Group {
+                if let mark = BrandAssets.appMark(pointSize: BrandAssets.onboardingMarkPoints) {
+                    Image(nsImage: mark)
+                        .resizable()
+                        .interpolation(.high)
+                        .aspectRatio(contentMode: .fit)
+                        .frame(width: BrandAssets.onboardingMarkPoints, height: BrandAssets.onboardingMarkPoints)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+                } else {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(ConduitTheme.outline, lineWidth: 1)
+                            .frame(width: BrandAssets.onboardingMarkPoints, height: BrandAssets.onboardingMarkPoints)
+                        Image(systemName: "bolt.horizontal")
+                            .font(.system(size: 36, weight: .regular))
+                            .foregroundStyle(ConduitTheme.ink)
+                    }
+                }
             }
             .padding(.top, ConduitTheme.space3)
 

@@ -18,11 +18,22 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         super.init()
 
         if let button = statusItem.button {
-            button.image = NSImage(
-                systemSymbolName: "bolt.horizontal.circle.fill",
-                accessibilityDescription: "Conduit"
-            )
-            button.image?.isTemplate = true
+            if let brand = BrandAssets.menuBarIcon() {
+                // Template monochrome C — macOS tints for light/dark menu bar
+                brand.isTemplate = true
+                // Explicit point size so the status item doesn't shrink the glyph
+                let pt = BrandAssets.menuBarPoints
+                brand.size = NSSize(width: pt, height: pt)
+                button.image = brand
+                button.imagePosition = .imageOnly
+            } else {
+                button.image = NSImage(
+                    systemSymbolName: "bolt.horizontal.circle.fill",
+                    accessibilityDescription: "Conduit"
+                )
+                button.image?.isTemplate = true
+            }
+            button.image?.accessibilityDescription = "Conduit"
             button.toolTip = "Conduit"
         }
 

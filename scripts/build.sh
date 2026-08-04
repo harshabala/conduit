@@ -19,6 +19,19 @@ cp "$ROOT/Sidecar/conduit_runtime/super_engines.py" "$APP/Contents/Resources/Sid
 chmod +x "$APP/Contents/MacOS/Conduit"
 chmod +x "$APP/Contents/Resources/Sidecar/conduit_runtime/server.py"
 
+# Brand icons (app + menu bar)
+ICONS_SRC="$ROOT/Sources/Conduit/Resources/Icons"
+ICONS_DST="$APP/Contents/Resources/Icons"
+mkdir -p "$ICONS_DST"
+if [[ -d "$ICONS_SRC" ]]; then
+  cp -f "$ICONS_SRC"/*.png "$ICONS_DST/" 2>/dev/null || true
+  if [[ -f "$ICONS_SRC/AppIcon.icns" ]]; then
+    cp -f "$ICONS_SRC/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+    cp -f "$ICONS_SRC/AppIcon.icns" "$ICONS_DST/AppIcon.icns"
+    echo "    bundled AppIcon.icns + menu bar assets"
+  fi
+fi
+
 # Bundle CUA driver + hermes when present on the build machine so the app
 # ships "pre-wired" for computer-use (no separate install step for the user).
 BIN_DIR="$APP/Contents/Resources/bin"
