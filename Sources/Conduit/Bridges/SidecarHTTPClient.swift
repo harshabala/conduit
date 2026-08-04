@@ -195,14 +195,9 @@ actor SidecarHTTPClient {
 
     // MARK: Super REST
 
+    /// Dedicated Super status contract only (`GET /v1/super/status`).
+    /// Health may still embed a nested `super` blob for probes; Super UI does not use it.
     func superStatus() async throws -> SuperStatusDTO {
-        // Prefer nested super from health, else dedicated endpoint
-        if let healthData = try? await data(path: "/health"),
-           let obj = try? JSONSerialization.jsonObject(with: healthData) as? [String: Any],
-           let superObj = obj["super"],
-           let superData = try? JSONSerialization.data(withJSONObject: superObj) {
-            return try JSONDecoder().decode(SuperStatusDTO.self, from: superData)
-        }
         let data = try await data(path: "/v1/super/status")
         return try JSONDecoder().decode(SuperStatusDTO.self, from: data)
     }
@@ -236,8 +231,15 @@ actor SidecarHTTPClient {
         var req = URLRequest(url: full)
         applyAuth(&req)
         let (data, response) = try await session.data(for: req)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-            throw URLError(.badServerResponse)
+        guard let http = response as? HTTPURLResponse else {
+            throw RuntimeClientError.unhealthy
+        }
+        if http.statusCode == 401 {
+            throw RuntimeClientError.unauthorized
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
+            throw RuntimeClientError.http(http.statusCode, msg)
         }
         return data
     }
@@ -252,15 +254,14 @@ actor SidecarHTTPClient {
         req.timeoutInterval = 600
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
+            throw RuntimeClientError.unhealthy
+        }
+        if http.statusCode == 401 {
+            throw RuntimeClientError.unauthorized
         }
         if !(200...299).contains(http.statusCode) {
             let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            throw NSError(
-                domain: "SidecarHTTPClient",
-                code: http.statusCode,
-                userInfo: [NSLocalizedDescriptionKey: msg]
-            )
+            throw RuntimeClientError.http(http.statusCode, msg)
         }
         return data
     }
