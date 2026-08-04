@@ -172,9 +172,11 @@ final class ActionPipeline {
     func executeAction(on model: AppModel, id: String) async {
         let snapshot: ConduitAction? = await MainActor.run {
             guard let idx = model.actionLog.firstIndex(where: { $0.id == id }) else { return nil }
-            guard model.actionLog[idx].status == .approved || model.actionLog[idx].status == .executing else {
-                return nil
-            }
+            // App-wide lock: only one execute in flight (M1)
+            if model.isExecutingAction { return nil }
+            // Only .approved → .executing; re-entry when already .executing is a no-op
+            if model.actionLog[idx].status == .executing { return nil }
+            guard model.actionLog[idx].status == .approved else { return nil }
             model.actionLog[idx].status = .executing
             model.isExecutingAction = true
             model.actionFeedback = "Running: \(model.actionLog[idx].title)"
