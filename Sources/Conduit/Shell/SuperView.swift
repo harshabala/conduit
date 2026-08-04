@@ -86,11 +86,14 @@ final class SuperPanelModel: ObservableObject {
         log = "Agent running…"
         defer { busy = false }
         do {
-            let text = try await client.hermesChat(prompt: computerUsePrompt, computerUse: useCU)
+            var prompt = computerUsePrompt
+            if let preamble = appModel.workContextPreamble(focus: appModel.lastFocusContext) {
+                prompt =
+                    "[Conduit work context — use as background; do not invent facts beyond this]\n\(preamble)\n\n\(prompt)"
+            }
+            let text = try await client.hermesChat(prompt: prompt, computerUse: useCU)
             log = text
-            appModel.messages.append(
-                ChatMessage(role: .assistant, content: "[Agent]\n\(text)", objectiveID: appModel.activeObjectiveID)
-            )
+            appModel.appendAgentResult(prompt: computerUsePrompt, result: text)
         } catch {
             log = "Agent error: \(error.localizedDescription)"
         }

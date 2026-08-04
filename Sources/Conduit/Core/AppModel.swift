@@ -411,6 +411,15 @@ final class AppModel: ObservableObject {
         messages[idx].content = text
     }
 
+    /// Super agent REST result → chat transcript via shared helpers (no raw `messages.append`).
+    func appendAgentResult(prompt: String, result: String) {
+        if !prompt.isEmpty {
+            appendUserMessage(prompt)
+        }
+        let id = beginAssistantMessage()
+        setAssistantContent(id: id, text: "[Agent]\n\(result)")
+    }
+
     func newSession() {
         endCurrentSessionSummary()
         let id = "ses_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
