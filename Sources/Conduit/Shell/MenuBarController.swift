@@ -44,11 +44,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     // MARK: - NSMenuDelegate
 
+    /// Single rebuild hook (menuNeedsUpdate only — avoid double rebuild with menuWillOpen).
     func menuNeedsUpdate(_ menu: NSMenu) {
-        rebuildMenu()
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
         rebuildMenu()
     }
 
