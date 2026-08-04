@@ -148,8 +148,8 @@ final class RuntimeManager: ObservableObject {
             ? (wantCU ? "Agent + computer use…" : "Full agent…")
             : "Using \(appModel.effectiveIdentity.displayName)"
 
-        // Consume one-shot CU approval at successful dispatch
-        let useCU = appModel.consumeComputerUseApprovalIfNeeded(wantCU: wantCU)
+        // Consume one-shot CU approval at successful dispatch (bind to approved prompt)
+        let useCU = appModel.consumeComputerUseApprovalIfNeeded(wantCU: wantCU, promptPreview: text)
 
         var history: [ChatTurnDTO] = appModel.messages.compactMap { msg in
             switch msg.role {

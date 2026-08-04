@@ -156,6 +156,10 @@ final class AppModel: ObservableObject {
     @Published var hermesComputerUse: Bool = false
     /// One-shot: user approved computer-use for the next Hermes send.
     @Published var computerUseApprovedForNextRun: Bool = false
+    /// Action id that granted the current one-shot (reject only clears when matching).
+    @Published var computerUseApprovedActionID: String? = nil
+    /// Stable hash of the prompt preview approved for the one-shot (bind integrity).
+    @Published var computerUseApprovedPromptHash: String? = nil
 
     // M2 work graph
     @Published var objectives: [Objective] = []
@@ -254,8 +258,14 @@ final class AppModel: ObservableObject {
     }
 
     /// Auto-persist computer-use-with-agent preference (no Keychain touch).
+    /// Turning CU off clears any live one-shot bind so a later re-enable cannot reuse consent.
     func setHermesComputerUse(_ value: Bool) {
         hermesComputerUse = value
+        if !value {
+            computerUseApprovedForNextRun = false
+            computerUseApprovedActionID = nil
+            computerUseApprovedPromptHash = nil
+        }
         CredentialsStore.setHermesComputerUse(value)
     }
 
@@ -319,8 +329,13 @@ final class AppModel: ObservableObject {
     }
 
     /// Consumes one-shot CU approval when about to dispatch with computer use.
-    func consumeComputerUseApprovalIfNeeded(wantCU: Bool) -> Bool {
-        actions.consumeComputerUseApprovalIfNeeded(on: self, wantCU: wantCU)
+    /// Pass the same prompt used for preflight (Chat draft text / Super prompt).
+    func consumeComputerUseApprovalIfNeeded(wantCU: Bool, promptPreview: String) -> Bool {
+        actions.consumeComputerUseApprovalIfNeeded(
+            on: self,
+            wantCU: wantCU,
+            promptPreview: promptPreview
+        )
     }
 
     // MARK: - Objectives (forwarders)

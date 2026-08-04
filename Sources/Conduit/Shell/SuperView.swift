@@ -94,7 +94,10 @@ final class SuperPanelModel: ObservableObject {
             log = "Approve computer use under Actions, then run again."
             return
         }
-        let useCU = appModel.consumeComputerUseApprovalIfNeeded(wantCU: wantCU)
+        let useCU = appModel.consumeComputerUseApprovalIfNeeded(
+            wantCU: wantCU,
+            promptPreview: computerUsePrompt
+        )
 
         busy = true
         log = "Agent running…"

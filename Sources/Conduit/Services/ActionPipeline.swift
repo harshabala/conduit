@@ -5,6 +5,9 @@ import Foundation
 final class ActionPipeline {
     let actionStore = ActionStore.shared
 
+    /// Max characters of CU prompt preview written to action audit (detail + payload).
+    private static let cuAuditPreviewLimit = 120
+
     func load() -> [ConduitAction] {
         actionStore.load()
     }
@@ -14,6 +17,28 @@ final class ActionPipeline {
     }
 
     // MARK: - Computer-use consent
+
+    /// Stable non-crypto fingerprint of a prompt string (bind one-shot to approved text).
+    static func stablePromptHash(_ text: String) -> String {
+        var hash: UInt64 = 5381
+        for byte in text.utf8 {
+            hash = ((hash &<< 5) &+ hash) &+ UInt64(byte)
+        }
+        return String(hash, radix: 16)
+    }
+
+    /// Truncate CU prompt for audit storage (do not persist multi-paragraph secrets).
+    static func redactedCUPreview(_ text: String) -> String {
+        let limit = cuAuditPreviewLimit
+        if text.count <= limit { return text }
+        return String(text.prefix(limit)) + "…"
+    }
+
+    private func clearComputerUseBind(on model: AppModel) {
+        model.computerUseApprovedForNextRun = false
+        model.computerUseApprovedActionID = nil
+        model.computerUseApprovedPromptHash = nil
+    }
 
     /// Typed CU consent, plus legacy pre-unification rows stored as `.openApp`
     /// with title/fingerprint identity (safe upgrade path for in-flight approvals).
@@ -33,17 +58,35 @@ final class ActionPipeline {
         promptPreview: String,
         originTab: RailTab = .chat
     ) -> ConduitAction {
-        let preview = String(promptPreview.prefix(120))
+        let preview = Self.redactedCUPreview(promptPreview)
+        let promptHash = Self.stablePromptHash(promptPreview)
+        let fingerprint = "computer_use|\(model.sessionID)|\(originTab.rawValue)|\(promptHash)"
+        let detail = "One run only. Agent may control UI via Accessibility. Preview: \(preview)"
+
+        // Stacking: reuse existing awaiting CU row — update preview/origin only.
+        if let idx = model.actionLog.firstIndex(where: {
+            isComputerUseConsent($0) && $0.status == .awaitingApproval
+        }) {
+            model.actionLog[idx].detail = detail
+            model.actionLog[idx].payload = .computerUseConsent(
+                promptPreview: preview,
+                originTab: originTab.rawValue
+            )
+            model.actionLog[idx].targetFingerprint = fingerprint
+            persist(on: model)
+            return model.actionLog[idx]
+        }
+
         let action = ConduitAction.propose(
             kind: .computerUseConsent,
             title: "Allow computer use (Hermes + CUA)",
-            detail: "One run only. Agent may control UI via Accessibility. Preview: \(preview)",
-            payload: .computerUseConsent(promptPreview: promptPreview, originTab: originTab.rawValue),
+            detail: detail,
+            payload: .computerUseConsent(promptPreview: preview, originTab: originTab.rawValue),
             risk: .r3External,
             objectiveID: model.activeObjectiveID,
             planStepID: model.activeObjective?.plan.currentStep?.id,
             sessionID: model.sessionID,
-            fingerprint: "computer_use|\(model.sessionID)|\(originTab.rawValue)"
+            fingerprint: fingerprint
         )
         // Force awaiting approval + R3 (never auto-run)
         var forced = action
@@ -62,16 +105,35 @@ final class ActionPipeline {
         originTab: RailTab
     ) -> Bool {
         guard wantCU else { return true }
-        if model.computerUseApprovedForNextRun { return true }
+        if model.computerUseApprovedForNextRun {
+            // Bind: if we stored a prompt hash, current draft/prompt must still match.
+            if let approvedHash = model.computerUseApprovedPromptHash,
+               Self.stablePromptHash(promptPreview) != approvedHash {
+                clearComputerUseBind(on: model)
+                // Fall through — re-propose with the new preview.
+            } else {
+                return true
+            }
+        }
         _ = proposeComputerUseApproval(on: model, promptPreview: promptPreview, originTab: originTab)
         model.selectedTab = .actions
         return false
     }
 
     /// Consumes one-shot CU approval when about to dispatch with computer use.
-    func consumeComputerUseApprovalIfNeeded(on model: AppModel, wantCU: Bool) -> Bool {
+    /// Clears bind fields. If prompt hash mismatches, clears and returns false (caller should not enable CU).
+    func consumeComputerUseApprovalIfNeeded(
+        on model: AppModel,
+        wantCU: Bool,
+        promptPreview: String
+    ) -> Bool {
         guard wantCU && model.computerUseApprovedForNextRun else { return false }
-        model.computerUseApprovedForNextRun = false
+        if let approvedHash = model.computerUseApprovedPromptHash,
+           Self.stablePromptHash(promptPreview) != approvedHash {
+            clearComputerUseBind(on: model)
+            return false
+        }
+        clearComputerUseBind(on: model)
         return true
     }
 
@@ -119,13 +181,22 @@ final class ActionPipeline {
 
         // Computer-use consent (typed or legacy openApp placeholder) — one-shot flag only; never ActionExecutor
         if isComputerUseConsent(model.actionLog[idx]) {
+            let action = model.actionLog[idx]
             model.actionLog[idx].status = .succeeded
             model.actionLog[idx].decidedAt = Date()
             model.actionLog[idx].completedAt = Date()
             model.actionLog[idx].evidence = "User approved one Hermes computer-use run"
             model.computerUseApprovedForNextRun = true
+            model.computerUseApprovedActionID = action.id
+            // Prefer full-prompt hash from fingerprint (4th segment); fall back to redacted payload text.
+            let fpParts = action.targetFingerprint.split(separator: "|", omittingEmptySubsequences: false)
+            if fpParts.count >= 4, !fpParts[3].isEmpty {
+                model.computerUseApprovedPromptHash = String(fpParts[3])
+            } else {
+                model.computerUseApprovedPromptHash = Self.stablePromptHash(action.payload.text ?? "")
+            }
             model.actionFeedback = "Computer use approved — send your message now"
-            if let raw = model.actionLog[idx].payload.originTab,
+            if let raw = action.payload.originTab,
                let tab = RailTab(rawValue: raw) {
                 model.selectedTab = tab
             } else {
@@ -162,8 +233,9 @@ final class ActionPipeline {
         model.actionLog[idx].status = .cancelled
         model.actionLog[idx].decidedAt = Date()
         model.actionLog[idx].errorMessage = "Rejected by user"
-        if wasCU {
-            model.computerUseApprovedForNextRun = false
+        // Only clear one-shot when rejecting the action that granted it (not stacked/stale rows).
+        if wasCU, model.computerUseApprovedActionID == id {
+            clearComputerUseBind(on: model)
         }
         persist(on: model)
         model.actionFeedback = "Action cancelled"

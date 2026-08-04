@@ -36,6 +36,8 @@ enum CredentialsStore {
         model.hermesComputerUse = defaults.bool(forKey: hermesCUKey)
         // Computer-use never defaults on from stale prefs without explicit opt-in each session
         model.computerUseApprovedForNextRun = false
+        model.computerUseApprovedActionID = nil
+        model.computerUseApprovedPromptHash = nil
     }
 
     /// Persist non-keychain settings + Keychain API keys from the model.
