@@ -20,6 +20,8 @@ SIDECAR_VERSION = "0.2.1-secure"
 # Set via env CONDUIT_SIDECAR_TOKEN; empty = deny all non-health (dev override: CONDUIT_ALLOW_INSECURE=1)
 AUTH_TOKEN = __import__("os").environ.get("CONDUIT_SIDECAR_TOKEN", "")
 ALLOW_INSECURE = __import__("os").environ.get("CONDUIT_ALLOW_INSECURE", "") == "1"
+# Process identity for anti-hijack: app mints CONDUIT_SIDECAR_NONCE at spawn; health echoes it
+SIDECAR_NONCE = __import__("os").environ.get("CONDUIT_SIDECAR_NONCE", "")
 
 
 # Super engines (Hermes / CUA / Dayflow)
@@ -269,6 +271,8 @@ class Handler(BaseHTTPRequestHandler):
                 "sidecar_version": SIDECAR_VERSION,
                 "providers": ["openai_compatible", "gemini", "hermes"],
             }
+            if SIDECAR_NONCE:
+                payload["nonce"] = SIDECAR_NONCE
             if super_status:
                 try:
                     payload["super"] = super_status()

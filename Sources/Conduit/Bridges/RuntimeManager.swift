@@ -8,6 +8,8 @@ final class RuntimeManager: ObservableObject {
     private var healthTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
     private var authToken: String = ""
+    /// Expected process identity from spawn; health must echo matching nonce.
+    private var sidecarNonce: String = ""
     private var ownedPort: Int = 8742
 
     /// Shared sidecar HTTP client (health, SSE chat, Super REST). Token/port set at start.
@@ -31,8 +33,9 @@ final class RuntimeManager: ObservableObject {
         appModel.status = .starting
         appModel.statusDetail = "Starting sidecar…"
 
-        // Always mint a fresh token and spawn our own sidecar (never trust foreign listeners)
+        // Always mint a fresh token + nonce and spawn our own sidecar (never trust foreign listeners)
         authToken = UUID().uuidString + UUID().uuidString
+        sidecarNonce = UUID().uuidString + UUID().uuidString
         appModel.runtimeAuthToken = authToken
         Task {
             await client.setAuthToken(authToken)
@@ -46,7 +49,7 @@ final class RuntimeManager: ObservableObject {
             process = nil
 
             do {
-                try launchSidecar(port: appModel.runtimePort, token: authToken)
+                try launchSidecar(port: appModel.runtimePort, token: authToken, nonce: sidecarNonce)
                 try await waitUntilHealthy(timeout: 15)
                 await MainActor.run {
                     appModel.status = .ready
@@ -236,7 +239,7 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    private func launchSidecar(port: Int, token: String) throws {
+    private func launchSidecar(port: Int, token: String, nonce: String) throws {
         let script = SidecarLocator.pythonEntryPoint()
         guard FileManager.default.fileExists(atPath: script.path) else {
             throw RuntimeClientError.streamFailed("Sidecar not found at \(script.path)")
@@ -244,6 +247,7 @@ final class RuntimeManager: ObservableObject {
 
         var env = ProcessInfo.processInfo.environment
         env["CONDUIT_SIDECAR_TOKEN"] = token
+        env["CONDUIT_SIDECAR_NONCE"] = nonce
         env["CONDUIT_ALLOW_INSECURE"] = "0"
         // Bundled Tools: app Resources/bin (cua-driver, hermes shims) + user-local
         var pathPrefixes: [String] = []
@@ -277,7 +281,15 @@ final class RuntimeManager: ObservableObject {
     private func probeHealthy() async -> Bool {
         do {
             let health = try await client.health()
-            return health.status == "ok"
+            guard health.status == "ok" else { return false }
+            // Anti-hijack: when we minted a nonce, health must echo the same value
+            if !sidecarNonce.isEmpty {
+                guard health.nonce == sidecarNonce else {
+                    ConduitLog.error("Health nonce mismatch — foreign process on port?")
+                    return false
+                }
+            }
+            return true
         } catch {
             return false
         }

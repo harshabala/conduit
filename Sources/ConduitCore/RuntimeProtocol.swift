@@ -5,12 +5,15 @@ public struct RuntimeHealth: Decodable, Sendable {
     public let status: String
     public let sidecarVersion: String
     public let providers: [String]
+    /// Process identity echoed from spawn env `CONDUIT_SIDECAR_NONCE` (anti-hijack).
+    public let nonce: String?
 
     public enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol_version"
         case status
         case sidecarVersion = "sidecar_version"
         case providers
+        case nonce
     }
 }
 
