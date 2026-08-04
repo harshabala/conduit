@@ -28,7 +28,7 @@ final class ActionPipeline {
     }
 
     /// Truncate CU prompt for audit storage (do not persist multi-paragraph secrets).
-    static func redactedCUPreview(_ text: String) -> String {
+    static func truncatedCUPreview(_ text: String) -> String {
         let limit = cuAuditPreviewLimit
         if text.count <= limit { return text }
         return String(text.prefix(limit)) + "…"
@@ -58,7 +58,7 @@ final class ActionPipeline {
         promptPreview: String,
         originTab: RailTab = .chat
     ) -> ConduitAction {
-        let preview = Self.redactedCUPreview(promptPreview)
+        let preview = Self.truncatedCUPreview(promptPreview)
         let promptHash = Self.stablePromptHash(promptPreview)
         let fingerprint = "computer_use|\(model.sessionID)|\(originTab.rawValue)|\(promptHash)"
         let detail = "One run only. Agent may control UI via Accessibility. Preview: \(preview)"
