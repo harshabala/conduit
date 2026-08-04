@@ -290,7 +290,19 @@ final class AppModel: ObservableObject {
         CredentialsStore.setSelectedIdentity(selectedIdentity)
         hasCompletedOnboarding = true
         CredentialsStore.setOnboardingCompleted(true)
-        selectedTab = .work
+        // Prefer Chat when any identity is ready; otherwise land on Work with a next-step cue.
+        let anyIdentity =
+            identityConfigured(.workFast)
+            || identityConfigured(.deepWork)
+            || useHermesEngine
+            || selectedIdentity == .hermes
+        if anyIdentity {
+            selectedTab = .chat
+            actionFeedback = "Send a message to get started"
+        } else {
+            selectedTab = .work
+            actionFeedback = "Add a key in Settings, or create an objective"
+        }
         onboardingStep = .welcome
     }
 

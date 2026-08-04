@@ -15,6 +15,7 @@ struct WorkView: View {
     @ObservedObject var workMode: WorkModeController
     var panelProvider: () -> NSPanel?
     @StateObject private var panel = WorkPanelModel()
+    @AppStorage("conduit.workmode_hint_dismissed") private var workModeHintDismissed = false
 
     var body: some View {
         ScrollView {
@@ -23,6 +24,9 @@ struct WorkView: View {
                 if let obj = appModel.activeObjective {
                     activeObjectiveCard(obj)
                     planCard(obj)
+                    if !workMode.isActive, !workModeHintDismissed {
+                        workModeHintChip
+                    }
                 } else {
                     emptyObjectives
                     ConduitCard {
@@ -157,6 +161,49 @@ struct WorkView: View {
         .buttonStyle(.plain)
         .accessibilityLabel(excluded ? "Include this app in sensing" : "Exclude this app from sensing")
         .accessibilityAddTraits(excluded ? [.isButton, .isSelected] : .isButton)
+    }
+
+    // MARK: Work Mode discoverability
+
+    /// Quiet chip when an objective is active but Work Mode is off (once, dismissible).
+    private var workModeHintChip: some View {
+        HStack(spacing: 8) {
+            Button {
+                panel.showWorkMode = true
+                workModeHintDismissed = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.system(size: 11))
+                    Text("Try Work Mode layout")
+                        .font(.system(size: 11, weight: .regular))
+                }
+                .foregroundStyle(ConduitTheme.fgSecondary)
+                .padding(.horizontal, 12)
+                .frame(minHeight: ConduitTheme.minHitTarget)
+                .background(ConduitTheme.canvas)
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(ConduitTheme.outline, lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Try Work Mode layout")
+            .accessibilityHint("Expands the Work Mode section")
+
+            Button {
+                workModeHintDismissed = true
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(ConduitTheme.mute)
+                    .frame(width: ConduitTheme.minHitTarget, height: ConduitTheme.minHitTarget)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss Work Mode hint")
+
+            Spacer(minLength: 0)
+        }
     }
 
     // MARK: Work Mode

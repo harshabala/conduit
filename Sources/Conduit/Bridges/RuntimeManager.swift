@@ -121,8 +121,8 @@ final class RuntimeManager: ObservableObject {
 
         let usingHermes = appModel.effectiveIdentity == .hermes
         if !appModel.canChat {
-            appModel.status = .error
-            appModel.statusDetail = "Configure \(appModel.effectiveIdentity.displayName) first"
+            // Config gap is UX, not runtime failure — keep StatusDot out of Error (Chat empty state also nudges Settings).
+            appModel.actionFeedback = "Configure \(appModel.effectiveIdentity.displayName) in Settings"
             appModel.selectedTab = .settings
             return
         }
