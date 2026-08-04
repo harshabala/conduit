@@ -170,6 +170,12 @@ struct WorkPlan: Codable, Equatable {
         updatedAt = Date()
     }
 
+    /// Seed helper: first step becomes in-progress (W4/W6).
+    mutating func markFirstInProgress() {
+        guard !steps.isEmpty else { return }
+        steps[0].status = .inProgress
+    }
+
     static func seedPlan(for title: String) -> WorkPlan {
         let label = title.isEmpty ? "this objective" : title
         let steps = [

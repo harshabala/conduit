@@ -140,8 +140,8 @@ struct ConduitAction: Identifiable, Codable, Equatable {
         fingerprint: String
     ) -> ConduitAction {
         let r = risk ?? kind.defaultRisk
-        let needsApproval = r == .r2Reversible || r == .r3External || r == .r4High
-        let blocked = r == .r4High
+        let needsApproval = ActionPolicy.requiresImmediateApproval(r)
+        let blocked = ActionPolicy.isHardBlocked(r)
         return ConduitAction(
             id: "act_\(UUID().uuidString.prefix(10))",
             kind: kind,

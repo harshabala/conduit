@@ -1,0 +1,110 @@
+import Foundation
+
+/// UserDefaults keys + Keychain load/save for identity, models, port, onboarding, Hermes toggles.
+enum CredentialsStore {
+    static let sessionKey = "conduit.session_id"
+    static let identityKey = "conduit.selected_identity"
+    static let openaiBaseKey = "conduit.openai_base_url"
+    static let openaiModelKey = "conduit.openai_model"
+    static let geminiModelKey = "conduit.gemini_model"
+    static let portKey = "conduit.runtime_port"
+    static let onboardingKey = "conduit.onboarding_completed_v1"
+    static let hermesEngineKey = "conduit.use_hermes_engine"
+    static let hermesCUKey = "conduit.hermes_computer_use"
+
+    /// Load settings/credentials into the AppModel façade.
+    static func loadInto(_ model: AppModel, defaults: UserDefaults = .standard) {
+        if let raw = defaults.string(forKey: identityKey),
+           let identity = IdentityID(rawValue: raw) {
+            model.selectedIdentity = identity
+        }
+        model.openaiBaseURL = defaults.string(forKey: openaiBaseKey) ?? model.openaiBaseURL
+        model.openaiModel = defaults.string(forKey: openaiModelKey) ?? model.openaiModel
+        model.geminiModel = defaults.string(forKey: geminiModelKey) ?? model.geminiModel
+        let port = defaults.integer(forKey: portKey)
+        if port > 0 { model.runtimePort = port }
+
+        model.openaiAPIKey = KeychainStore.shared.get(account: .openai) ?? ""
+        model.geminiAPIKey = KeychainStore.shared.get(account: .gemini) ?? ""
+
+        model.hasCompletedOnboarding = defaults.bool(forKey: onboardingKey)
+        if !model.hasCompletedOnboarding && model.hasAnyIdentity {
+            model.hasCompletedOnboarding = true
+            defaults.set(true, forKey: onboardingKey)
+        }
+        model.useHermesEngine = defaults.bool(forKey: hermesEngineKey)
+        model.hermesComputerUse = defaults.bool(forKey: hermesCUKey)
+        // Computer-use never defaults on from stale prefs without explicit opt-in each session
+        model.computerUseApprovedForNextRun = false
+    }
+
+    /// Persist non-keychain settings + Keychain API keys from the model.
+    static func save(from model: AppModel, defaults: UserDefaults = .standard) throws {
+        defaults.set(model.selectedIdentity.rawValue, forKey: identityKey)
+        defaults.set(model.openaiBaseURL, forKey: openaiBaseKey)
+        defaults.set(model.openaiModel, forKey: openaiModelKey)
+        defaults.set(model.geminiModel, forKey: geminiModelKey)
+        defaults.set(model.runtimePort, forKey: portKey)
+        defaults.set(model.useHermesEngine, forKey: hermesEngineKey)
+        defaults.set(model.hermesComputerUse, forKey: hermesCUKey)
+
+        if model.openaiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try KeychainStore.shared.delete(account: .openai)
+        } else {
+            try KeychainStore.shared.set(
+                model.openaiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                account: .openai
+            )
+        }
+        if model.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            try KeychainStore.shared.delete(account: .gemini)
+        } else {
+            try KeychainStore.shared.set(
+                model.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                account: .gemini
+            )
+        }
+    }
+
+    static func setHermesEngine(_ value: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: hermesEngineKey)
+    }
+
+    static func setHermesComputerUse(_ value: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: hermesCUKey)
+    }
+
+    static func setOnboardingCompleted(_ value: Bool, defaults: UserDefaults = .standard) {
+        defaults.set(value, forKey: onboardingKey)
+    }
+
+    static func setSelectedIdentity(_ id: IdentityID, defaults: UserDefaults = .standard) {
+        defaults.set(id.rawValue, forKey: identityKey)
+    }
+
+    static func identityConfigured(
+        _ id: IdentityID,
+        openaiKey: String,
+        geminiKey: String
+    ) -> Bool {
+        switch id {
+        case .workFast: return !openaiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .deepWork: return !geminiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .hermes: return true // CLI auth is Hermes-side; readiness checked at send
+        }
+    }
+
+    /// Ensure a stable chat session id exists; returns the active id.
+    static func ensureSessionID(defaults: UserDefaults = .standard) -> String {
+        if let existing = defaults.string(forKey: sessionKey), !existing.isEmpty {
+            return existing
+        }
+        let id = "ses_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
+        defaults.set(id, forKey: sessionKey)
+        return id
+    }
+
+    static func setSessionID(_ id: String, defaults: UserDefaults = .standard) {
+        defaults.set(id, forKey: sessionKey)
+    }
+}

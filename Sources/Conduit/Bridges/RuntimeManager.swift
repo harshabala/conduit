@@ -81,11 +81,26 @@ final class RuntimeManager: ObservableObject {
         streamTask?.cancel()
         streamTask = nil
         if let appModel {
-            appModel.isStreaming = false
+            finishStream(on: appModel, status: .ready, detail: "Stopped", onlyIfWorking: true)
+        }
+    }
+
+    /// Shared stream completion for cancel / success / error (W9).
+    private func finishStream(
+        on appModel: AppModel,
+        status: AppStatus,
+        detail: String,
+        onlyIfWorking: Bool = false
+    ) {
+        appModel.isStreaming = false
+        if onlyIfWorking {
             if appModel.status == .working {
-                appModel.status = .ready
-                appModel.statusDetail = "Stopped"
+                appModel.status = status
+                appModel.statusDetail = detail
             }
+        } else {
+            appModel.status = status
+            appModel.statusDetail = detail
         }
     }
 
@@ -184,23 +199,15 @@ final class RuntimeManager: ObservableObject {
                     }
                 }
                 await MainActor.run {
-                    appModel.isStreaming = false
-                    if appModel.status == .working {
-                        appModel.status = .ready
-                        appModel.statusDetail = "Ready"
-                    }
+                    self.finishStream(on: appModel, status: .ready, detail: "Ready", onlyIfWorking: true)
                 }
             } catch is CancellationError {
                 await MainActor.run {
-                    appModel.isStreaming = false
-                    appModel.status = .ready
-                    appModel.statusDetail = "Stopped"
+                    self.finishStream(on: appModel, status: .ready, detail: "Stopped")
                 }
             } catch {
                 await MainActor.run {
-                    appModel.isStreaming = false
-                    appModel.status = .error
-                    appModel.statusDetail = error.localizedDescription
+                    self.finishStream(on: appModel, status: .error, detail: error.localizedDescription)
                     if let idx = appModel.messages.firstIndex(where: { $0.id == assistantID }),
                        appModel.messages[idx].content.isEmpty {
                         appModel.messages[idx].content = "Error: \(error.localizedDescription)"
