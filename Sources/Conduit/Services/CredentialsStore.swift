@@ -96,12 +96,17 @@ enum CredentialsStore {
         }
     }
 
+    /// Mint a new chat session id (`ses_` + 12 hex chars from UUID).
+    static func mintSessionID() -> String {
+        "ses_" + String(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))
+    }
+
     /// Ensure a stable chat session id exists; returns the active id.
     static func ensureSessionID(defaults: UserDefaults = .standard) -> String {
         if let existing = defaults.string(forKey: sessionKey), !existing.isEmpty {
             return existing
         }
-        let id = "ses_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
+        let id = mintSessionID()
         defaults.set(id, forKey: sessionKey)
         return id
     }

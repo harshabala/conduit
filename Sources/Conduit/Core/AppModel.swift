@@ -422,7 +422,7 @@ final class AppModel: ObservableObject {
 
     func newSession() {
         endCurrentSessionSummary()
-        let id = "ses_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
+        let id = CredentialsStore.mintSessionID()
         sessionID = id
         CredentialsStore.setSessionID(id)
         messages = []

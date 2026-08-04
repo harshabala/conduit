@@ -93,18 +93,15 @@ final class FocusSensor: ObservableObject {
     }
 
     private static func axSnapshot(for pid: pid_t) -> AXSnap {
-        let appEl = AXUIElementCreateApplication(pid)
-        var window: CFTypeRef?
-        let winStatus = AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &window)
-        guard winStatus == .success, let window else {
+        guard let winEl = AXHelpers.focusedWindow(pid: pid) else {
             return AXSnap(title: "", secureFieldActive: false)
         }
-        let winEl = window as! AXUIElement
 
         var titleRef: CFTypeRef?
         AXUIElementCopyAttributeValue(winEl, kAXTitleAttribute as CFString, &titleRef)
         let title = (titleRef as? String) ?? ""
 
+        let appEl = AXUIElementCreateApplication(pid)
         var focused: CFTypeRef?
         AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focused)
         var secure = false
