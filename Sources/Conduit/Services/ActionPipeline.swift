@@ -9,7 +9,20 @@ final class ActionPipeline {
     private static let cuAuditPreviewLimit = 120
 
     func load() -> [ConduitAction] {
-        actionStore.load()
+        var actions = actionStore.load()
+        // One-shot soft migrate: legacy openApp rows with computer_use fingerprint → typed CU.
+        var changed = false
+        for i in actions.indices {
+            if actions[i].kind == .openApp,
+               actions[i].targetFingerprint.hasPrefix("computer_use|") {
+                actions[i].kind = .computerUseConsent
+                changed = true
+            }
+        }
+        if changed {
+            actionStore.save(actions)
+        }
+        return actions
     }
 
     func persist(on model: AppModel) {
@@ -40,16 +53,9 @@ final class ActionPipeline {
         model.computerUseApprovedPromptHash = nil
     }
 
-    /// Typed CU consent, plus legacy pre-unification rows stored as `.openApp`
-    /// with title/fingerprint identity (safe upgrade path for in-flight approvals).
+    /// Typed computer-use consent only (legacy openApp title/fp match removed).
     private func isComputerUseConsent(_ action: ConduitAction) -> Bool {
-        if action.kind == .computerUseConsent { return true }
-        if action.kind == .openApp {
-            let titleMatch = action.title.localizedCaseInsensitiveContains("computer use")
-            let fpMatch = action.targetFingerprint.hasPrefix("computer_use|")
-            return titleMatch || fpMatch
-        }
-        return false
+        action.kind == .computerUseConsent
     }
 
     @discardableResult
