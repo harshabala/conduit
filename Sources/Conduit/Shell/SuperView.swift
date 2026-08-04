@@ -14,12 +14,18 @@ final class SuperPanelModel: ObservableObject {
     @Published var log: String = ""
     @Published var computerUsePrompt: String = "Describe the focused window and suggest the next work step."
 
-    /// Re-applies port/token on the shared sidecar client. RuntimeManager owns mint on start/restart;
-    /// keep a light sync here so Super REST still works if start raced ahead of token publish.
+    /// Light port/token sync for Super REST. RuntimeManager owns mint + setAuthToken on start/restart;
+    /// never clear a good client token with an empty `runtimeAuthToken` (race before publish).
     @MainActor
     private func syncClient(_ client: SidecarHTTPClient, port: Int, token: String) async {
-        await client.updatePort(port)
-        await client.setAuthToken(token)
+        let currentPort = await client.baseURL.port
+        if currentPort != port {
+            await client.updatePort(port)
+        }
+        // Do not stomp RuntimeManager’s token with "" when AppModel has not published yet.
+        if !token.isEmpty {
+            await client.setAuthToken(token)
+        }
     }
 
     @MainActor
