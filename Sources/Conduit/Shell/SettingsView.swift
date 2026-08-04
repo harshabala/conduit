@@ -11,23 +11,7 @@ struct SettingsView: View {
                 sectionHeader("Identity", subtitle: "Used for the next message.")
                 identitySection
 
-                Toggle(
-                    "Use agent for Chat (Advanced)",
-                    isOn: Binding(
-                        get: { appModel.useHermesEngine },
-                        set: { appModel.setUseHermesEngine($0) }
-                    )
-                )
-                .font(.system(size: 12))
-                Toggle(
-                    "Allow computer use with agent",
-                    isOn: Binding(
-                        get: { appModel.hermesComputerUse },
-                        set: { appModel.setHermesComputerUse($0) }
-                    )
-                )
-                .font(.system(size: 12))
-                .disabled(!appModel.useHermesEngine && appModel.selectedIdentity != .hermes)
+                HermesEngineControls(appModel: appModel)
 
                 sectionHeader("Work Fast", subtitle: "OpenAI-compatible providers.")
                 ConduitCard {

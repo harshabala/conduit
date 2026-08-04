@@ -227,28 +227,7 @@ struct SuperView: View {
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-                Toggle(
-                    "Route Chat through full agent",
-                    isOn: Binding(
-                        get: { appModel.useHermesEngine },
-                        set: { appModel.setUseHermesEngine($0) }
-                    )
-                )
-                .font(.system(size: 12))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-
-                Toggle(
-                    "Allow computer use with agent",
-                    isOn: Binding(
-                        get: { appModel.hermesComputerUse },
-                        set: { appModel.setHermesComputerUse($0) }
-                    )
-                )
-                .font(.system(size: 12))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                .disabled(!appModel.useHermesEngine && appModel.selectedIdentity != .hermes)
+                HermesEngineControls(appModel: appModel)
 
                 if !panel.cuaOK {
                     ConduitSecondaryButton(title: panel.busy ? "Installing…" : "Install computer-use driver") {
