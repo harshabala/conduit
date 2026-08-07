@@ -37,7 +37,7 @@ unbounded autonomous computer use. Those belong to a separate M4 plan.
 
 ## Current evidence — 2026-08-07
 
-- Working branch: `conduit/alpha-completion` at checkpoint `6020cef`.
+- Working branch: `conduit/alpha-completion` at reviewed commit `1d24ca1`.
 - `swift build -c release`: pass (exit 0; `Build complete!`).
 - Sidecar unit tests: pass (3 tests, exit 0).
 - `./scripts/smoke_protocol.sh`: blocked by the sandbox loopback restriction;
