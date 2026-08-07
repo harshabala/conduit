@@ -10,10 +10,14 @@ unbounded autonomous computer use. Those belong to a separate M4 plan.
 
 - [x] `swift build -c release` passes on the current Command Line Tools setup.
 - [x] `python3 -m unittest discover -s Sidecar/tests -p 'test_*.py' -v` passes.
-- [x] `./scripts/smoke_protocol.sh` passes on isolated port `18742`.
-- [ ] `swift test` passes under full Xcode. The current machine's Command Line
-  Tools cannot resolve the XCTest module, so this remains an environment check.
-- [x] `./scripts/build.sh` packages and launches a fresh `dist/Conduit.app`.
+- [ ] `./scripts/smoke_protocol.sh` passes on isolated port `18742`. The current
+  sandbox cannot bind the sidecar loopback socket: `PermissionError: [Errno 1]
+  Operation not permitted`.
+- [ ] `swift test` passes under full Xcode. The direct run exits 1 because the
+  current Command Line Tools cannot resolve the `XCTest` module; `/Applications/Xcode.app`
+  is absent.
+- [ ] `./scripts/build.sh` packages and launches a fresh `dist/Conduit.app`.
+  This was not rerun as part of Task 5, and no live-app evidence is recorded here.
 
 ## Manual macOS journey
 
@@ -33,13 +37,16 @@ unbounded autonomous computer use. Those belong to a separate M4 plan.
 
 ## Current evidence — 2026-08-07
 
-- Working branch: `pathfinder/residual-u5-u8` with local release-hardening changes.
-- `swift build -c release`: pass; only Command Line Tools framework search-path
-  warnings remain.
-- Sidecar unit tests: 3 pass.
-- Isolated protocol smoke: pass; `401` without auth, authenticated health,
-  `missing_key`, and `done` all verified.
-- Fresh package: launched; live port `8742` reports `ConduitRuntime/0.2.1-secure`.
-
-Record the final commit and any manual limitation such as unavailable provider
-credentials or TCC grants before calling an alpha build ready for use.
+- Working branch: `conduit/alpha-completion` at checkpoint `6020cef`.
+- `swift build -c release`: pass (exit 0; `Build complete!`).
+- Sidecar unit tests: pass (3 tests, exit 0).
+- `./scripts/smoke_protocol.sh`: blocked by the sandbox loopback restriction;
+  the sidecar could not bind isolated port `18742` and exited with
+  `PermissionError: [Errno 1] Operation not permitted`.
+- `swift test`: blocked under the installed Command Line Tools; it exits 1
+  with `unable to resolve module dependency: 'XCTest'`. Full Xcode is not
+  installed at `/Applications/Xcode.app`.
+- The manual macOS journey remains unchecked. No live-app, provider, or TCC
+  evidence was collected in this worktree.
+- M4 durable memory and continuous journal capture remain out of scope and are
+  not claimed as shipped.
