@@ -10,14 +10,17 @@ unbounded autonomous computer use. Those belong to a separate M4 plan.
 
 - [x] `swift build -c release` passes on the current Command Line Tools setup.
 - [x] `python3 -m unittest discover -s Sidecar/tests -p 'test_*.py' -v` passes.
-- [ ] `./scripts/smoke_protocol.sh` passes on isolated port `18742`. The current
-  sandbox cannot bind the sidecar loopback socket: `PermissionError: [Errno 1]
-  Operation not permitted`.
+- [x] `./scripts/smoke_protocol.sh` passes on isolated port `18742`. Controller
+  verification outside the worker sandbox passed: unauthorized health returned
+  `401`; authenticated health returned `200` with status `ok`; and the message
+  stream contained `missing_key` and `done`. The worker sandbox itself could
+  not bind loopback: `PermissionError: [Errno 1] Operation not permitted`.
 - [ ] `swift test` passes under full Xcode. The direct run exits 1 because the
   current Command Line Tools cannot resolve the `XCTest` module; `/Applications/Xcode.app`
   is absent.
-- [ ] `./scripts/build.sh` packages and launches a fresh `dist/Conduit.app`.
-  This was not rerun as part of Task 5, and no live-app evidence is recorded here.
+- [x] `./scripts/build.sh` packaged and launched the isolated worktree app;
+  live port `8742` reported `ConduitRuntime/0.2.1-secure`, and unauthenticated
+  health returned `401`.
 
 ## Manual macOS journey
 
@@ -37,17 +40,22 @@ unbounded autonomous computer use. Those belong to a separate M4 plan.
 
 ## Current evidence — 2026-08-07
 
-- Working branch: `conduit/alpha-completion`; verification evidence was
-  collected during Task 5 before subsequent docs-only corrections.
+- Working branch: `conduit/alpha-completion`; controller verification evidence
+  was collected on the reviewed worktree during Task 5.
 - `swift build -c release`: pass (exit 0; `Build complete!`).
 - Sidecar unit tests: pass (3 tests, exit 0).
-- `./scripts/smoke_protocol.sh`: blocked by the sandbox loopback restriction;
-  the sidecar could not bind isolated port `18742` and exited with
-  `PermissionError: [Errno 1] Operation not permitted`.
+- `./scripts/smoke_protocol.sh`: controller verification outside the worker
+  sandbox passed on isolated port `18742`: unauthorized health returned `401`,
+  authenticated health returned `200` with status `ok`, and the message stream
+  contained `missing_key` and `done`. The worker sandbox itself could not bind
+  loopback: `PermissionError: [Errno 1] Operation not permitted`.
+- `./scripts/build.sh`: controller verification packaged and launched the
+  isolated worktree app; live port `8742` reported
+  `ConduitRuntime/0.2.1-secure`, and unauthenticated health returned `401`.
 - `swift test`: blocked under the installed Command Line Tools; it exits 1
   with `unable to resolve module dependency: 'XCTest'`. Full Xcode is not
   installed at `/Applications/Xcode.app`.
-- The manual macOS journey remains unchecked. No live-app, provider, or TCC
-  evidence was collected in this worktree.
+- All manual macOS, provider, and TCC journey items remain unchecked; no
+  interactive journey was performed.
 - M4 durable memory and continuous journal capture remain out of scope and are
   not claimed as shipped.
