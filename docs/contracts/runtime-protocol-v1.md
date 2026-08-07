@@ -15,8 +15,8 @@ pass a different port as the first script argument when running parallel smokes.
 {
   "protocol_version": "1.0",
   "status": "ok",
-  "sidecar_version": "0.1.0",
-  "providers": ["openai_compatible", "gemini"]
+  "sidecar_version": "0.2.1-secure",
+  "providers": ["openai_compatible", "gemini", "hermes"]
 }
 ```
 

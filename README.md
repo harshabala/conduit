@@ -19,7 +19,6 @@ Durable Obsidian/QMD memory is planned for M4 and is not represented as shipped.
 ```bash
 cd /path/to/Conduit
 ./scripts/build.sh
-open dist/Conduit.app
 ```
 
 Or:

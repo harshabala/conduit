@@ -73,30 +73,63 @@ if [[ "$persisted_runtime_port" =~ ^[0-9]+$ ]]; then
   fi
 fi
 
-for port in "${RUNTIME_PORTS[@]}"; do
+SIDECAR_WAIT_MAX_ATTEMPTS=20
+SIDECAR_WAIT_INTERVAL=0.1
+
+is_owned_sidecar() {
+  local pid="$1"
+  local command_line
+  local working_directory
+  command_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  working_directory="$(lsof -p "$pid" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true)"
+  [[ "$command_line" == *"$APP/Contents/Resources/Sidecar/conduit_runtime/server.py"* ]] \
+    || [[ "$command_line" == *"$ROOT/Sidecar/conduit_runtime/server.py"* ]] \
+    || [[ "$working_directory" == "$ROOT" && "$command_line" == *"Sidecar/conduit_runtime/server.py"* ]]
+}
+
+port_has_owned_sidecar() {
+  local port="$1"
+  local stale_sidecar_pids
   stale_sidecar_pids="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null || true)"
   for pid in $stale_sidecar_pids; do
-    command_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-    working_directory="$(lsof -p "$pid" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true)"
-    is_current_bundle=false
-    is_current_repo=false
-    is_relative_repo=false
-    if [[ "$command_line" == *"$APP/Contents/Resources/Sidecar/conduit_runtime/server.py"* ]]; then
-      is_current_bundle=true
+    if is_owned_sidecar "$pid"; then
+      return 0
     fi
-    if [[ "$command_line" == *"$ROOT/Sidecar/conduit_runtime/server.py"* ]]; then
-      is_current_repo=true
+  done
+  return 1
+}
+
+wait_for_port_release() {
+  local port="$1"
+  local attempt=0
+  while (( attempt < SIDECAR_WAIT_MAX_ATTEMPTS )); do
+    if ! port_has_owned_sidecar "$port"; then
+      return 0
     fi
-    if [[ "$working_directory" == "$ROOT" && "$command_line" == *"Sidecar/conduit_runtime/server.py"* ]]; then
-      is_relative_repo=true
+    attempt=$((attempt + 1))
+    if (( attempt < SIDECAR_WAIT_MAX_ATTEMPTS )); then
+      sleep "$SIDECAR_WAIT_INTERVAL"
     fi
-    if [[ "$is_current_bundle" == true || "$is_current_repo" == true || "$is_relative_repo" == true ]]; then
+  done
+  echo "ERROR: owned Conduit sidecar did not release port ${port} after ${SIDECAR_WAIT_MAX_ATTEMPTS} checks" >&2
+  return 1
+}
+
+for port in "${RUNTIME_PORTS[@]}"; do
+  stale_sidecar_pids="$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null || true)"
+  owned_sidecar_was_killed=false
+  for pid in $stale_sidecar_pids; do
+    if is_owned_sidecar "$pid"; then
       echo "==> Quitting stale Conduit sidecar pid=${pid} on port ${port}…"
       kill "$pid" 2>/dev/null || true
+      owned_sidecar_was_killed=true
     else
       echo "==> Port ${port} is held by an unrelated process; leaving pid=$pid alone"
     fi
   done
+  if [[ "$owned_sidecar_was_killed" == true ]]; then
+    wait_for_port_release "$port"
+  fi
 done
 
 # Always replace the running app so the user is not left on a stale binary
