@@ -7,6 +7,13 @@ The app runtime defaults to port `8742`. The protocol smoke script uses isolated
 port `18742` by default so it cannot silently attach to a running Conduit app;
 pass a different port as the first script argument when running parallel smokes.
 
+## Authentication
+
+Every `GET` and `POST` endpoint, including `/health`, requires either
+`Authorization: Bearer <CONDUIT_SIDECAR_TOKEN>` or
+`X-Conduit-Token: <CONDUIT_SIDECAR_TOKEN>`. After spawning its own sidecar, the
+app also validates the nonce echoed by `/health`.
+
 ## Endpoints
 
 ### `GET /health` → `runtime.health`
@@ -30,7 +37,7 @@ pass a different port as the first script argument when running parallel smokes.
       "name": "Work Fast",
       "provider": "openai_compatible",
       "model": "gpt-4o-mini",
-      "configured": true
+      "configured": false
     },
     {
       "id": "deep_work",
@@ -38,10 +45,20 @@ pass a different port as the first script argument when running parallel smokes.
       "provider": "gemini",
       "model": "gemini-2.0-flash",
       "configured": false
+    },
+    {
+      "id": "hermes",
+      "name": "Hermes Agent",
+      "provider": "hermes",
+      "model": "hermes-default",
+      "configured": true
     }
   ]
 }
 ```
+
+The `configured` value is environment-dependent; this example shows Hermes
+installed.
 
 ### `POST /v1/message` → `message.send` (SSE)
 
