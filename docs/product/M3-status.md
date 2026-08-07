@@ -3,6 +3,9 @@
 **Date:** 2026-08-03  
 **Spec:** Milestone M3 · Epic E4
 
+**Current status:** Delivered in the native alpha; computer-use consent remains
+one-shot and risk-gated, while arbitrary autonomous clicking is out of scope.
+
 ## Delivered
 
 | Exit criterion | Status |

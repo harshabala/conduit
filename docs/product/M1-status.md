@@ -3,6 +3,9 @@
 **Date:** 2026-08-03  
 **Spec:** Conduit Product Specification v1.0 § Milestone M1 + Epics E0 / partial E1
 
+> Historical M1 snapshot. The current release boundary includes the delivered
+> M2 and M3 surfaces; see `alpha-release-checklist.md` for the active gate.
+
 ## Delivered
 
 | Exit criterion | Status |

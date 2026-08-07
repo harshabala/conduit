@@ -58,7 +58,7 @@ SECRET_PATTERNS = [
     re.compile(r"AIza[0-9A-Za-z_\-]{10,}"),
     re.compile(r"(?i)bearer\s+[A-Za-z0-9\-._~+/]+=*"),
     # Parity with ConduitLog.redact (LogRedactor.swift pattern 4)
-    re.compile(r"(?i)api[_-]?key[\"']?\s*[:=]\s*[\"']?[^\"'\s,]+"),
+    re.compile(r"(?i)api[_-]?key[\"']?\s*[:=]\s*[\"']?[^\"'\s,]+[\"']?"),
 ]
 
 

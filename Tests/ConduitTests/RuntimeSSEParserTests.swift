@@ -41,4 +41,9 @@ final class LogRedactorTests: XCTestCase {
         XCTAssertFalse(out.contains("sk-abc"))
         XCTAssertTrue(out.contains("[REDACTED]"))
     }
+
+    func testRedactsAPIKeyAssignmentWithoutTrailingQuote() {
+        let out = ConduitLog.redact(#"api_key="sk-secret-value-123""#)
+        XCTAssertEqual(out, "[REDACTED]")
+    }
 }
