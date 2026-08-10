@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import shutil
 import sqlite3
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -56,6 +58,10 @@ def ensure_path() -> None:
 
 ensure_path()
 
+_PROCESS_LOCK = threading.Lock()
+_ACTIVE_RUN_PROCESSES: Dict[str, subprocess.Popen] = {}
+_CANCELLED_RUNS: set[str] = set()
+
 
 def resolve_bin(name: str) -> Optional[str]:
     found = which(name)
@@ -76,7 +82,84 @@ def cua_driver_bin() -> Optional[str]:
     return resolve_bin("cua-driver")
 
 
-def run_cmd(args: List[str], timeout: int = 120) -> Tuple[int, str, str]:
+def _run_key(value: str) -> str:
+    return "".join(ch if ch.isalnum() or ch in "_-" else "_" for ch in str(value)[:120])
+
+
+def _terminate_process(process: subprocess.Popen) -> None:
+    try:
+        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+    except (OSError, ProcessLookupError):
+        try:
+            process.terminate()
+        except OSError:
+            pass
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGKILL)
+        except (OSError, ProcessLookupError):
+            try:
+                process.kill()
+            except OSError:
+                pass
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def run_cmd(
+    args: List[str],
+    timeout: int = 120,
+    cancel_key: Optional[str] = None,
+) -> Tuple[int, str, str]:
+    if cancel_key:
+        key = _run_key(cancel_key)
+        with _PROCESS_LOCK:
+            if key in _CANCELLED_RUNS:
+                _CANCELLED_RUNS.discard(key)
+                return 130, "", "cancelled"
+        process = subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=os.environ.copy(),
+            start_new_session=True,
+        )
+        with _PROCESS_LOCK:
+            _ACTIVE_RUN_PROCESSES[key] = process
+            already_cancelled = key in _CANCELLED_RUNS
+        try:
+            if already_cancelled:
+                _terminate_process(process)
+                stdout, stderr = process.communicate()
+                return 130, stdout or "", "cancelled"
+            deadline = time.monotonic() + timeout
+            while process.poll() is None:
+                with _PROCESS_LOCK:
+                    cancelled = key in _CANCELLED_RUNS
+                if cancelled:
+                    _terminate_process(process)
+                    stdout, stderr = process.communicate()
+                    return 130, stdout or "", "cancelled"
+                if time.monotonic() >= deadline:
+                    _terminate_process(process)
+                    stdout, stderr = process.communicate()
+                    return 124, stdout or "", "timeout"
+                time.sleep(0.05)
+            stdout, stderr = process.communicate()
+            with _PROCESS_LOCK:
+                cancelled = key in _CANCELLED_RUNS
+            if cancelled:
+                return 130, stdout or "", "cancelled"
+            return process.returncode or 0, stdout or "", stderr or ""
+        finally:
+            with _PROCESS_LOCK:
+                _ACTIVE_RUN_PROCESSES.pop(key, None)
+                _CANCELLED_RUNS.discard(key)
     try:
         env = os.environ.copy()
         p = subprocess.run(
@@ -91,6 +174,17 @@ def run_cmd(args: List[str], timeout: int = 120) -> Tuple[int, str, str]:
         return 124, "", "timeout"
     except FileNotFoundError:
         return 127, "", "not found"
+
+
+def cancel_cua_run(run_id: str) -> bool:
+    key = _run_key(run_id)
+    with _PROCESS_LOCK:
+        _CANCELLED_RUNS.add(key)
+        process = _ACTIVE_RUN_PROCESSES.get(key)
+    if process is not None:
+        _terminate_process(process)
+        return True
+    return False
 
 
 def hermes_status() -> Dict[str, Any]:
@@ -171,6 +265,7 @@ def hermes_chat(
     toolsets: Optional[str] = None,
     computer_use: bool = False,
     timeout: int = 180,
+    run_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     hermes = hermes_bin()
     if not hermes:
@@ -186,7 +281,11 @@ def hermes_chat(
     if ts:
         args.extend(["-t", ts])
 
-    code, out, err = run_cmd(args, timeout=timeout)
+    code, out, err = run_cmd(
+        args,
+        timeout=timeout,
+        cancel_key=run_id if computer_use else None,
+    )
     # Quiet mode prints response + session_id lines
     lines = [ln for ln in (out or "").splitlines() if ln.strip()]
     # Drop session_id footer if present

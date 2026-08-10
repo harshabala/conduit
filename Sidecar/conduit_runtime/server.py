@@ -32,6 +32,7 @@ try:
         hermes_chat,
         hermes_status,
         install_cua_via_hermes,
+        cancel_cua_run,
         super_status,
     )
 except ImportError:
@@ -43,6 +44,7 @@ except ImportError:
             hermes_chat,
             hermes_status,
             install_cua_via_hermes,
+            cancel_cua_run,
             super_status,
         )
     except ImportError:
@@ -52,6 +54,7 @@ except ImportError:
         cua_status = None  # type: ignore
         dayflow_timeline = None  # type: ignore
         install_cua_via_hermes = None  # type: ignore
+        cancel_cua_run = None  # type: ignore
 
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_\-]{10,}"),
@@ -382,6 +385,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, install_cua_via_hermes())
             return
 
+        if path == "/v1/agent/cancel":
+            run_id = str(req.get("run_id") or "")
+            cancelled = bool(cancel_cua_run and run_id and cancel_cua_run(run_id))
+            self._send_json(200, {"ok": True, "cancelled": cancelled})
+            return
+
         if path == "/v1/super/hermes/chat" and hermes_chat:
             prompt = req.get("prompt") or req.get("query") or ""
             result = hermes_chat(
@@ -443,17 +452,38 @@ class Handler(BaseHTTPRequestHandler):
                     # Flatten last user message + optional context
                     user_bits = [m.get("content", "") for m in messages if m.get("role") == "user"]
                     prompt = "\n\n".join(user_bits[-6:]) if user_bits else "Hello"
-                    result = hermes_chat(prompt, computer_use=computer_use)
+                    result = hermes_chat(
+                        prompt,
+                        computer_use=computer_use,
+                        run_id=run_id if computer_use else None,
+                    )
                     text = result.get("text") or result.get("error") or "No response"
                     if computer_use and run_id:
+                        was_cancelled = result.get("stderr") == "cancelled"
                         emit_agent_event(
                             self.wfile,
-                            phase="completed" if result.get("ok") else "failed",
+                            phase=(
+                                "cancelled"
+                                if was_cancelled
+                                else ("completed" if result.get("ok") else "failed")
+                            ),
                             run_id=run_id,
                             session_id=session_id,
                             objective_id=objective_id,
-                            summary="Computer use run completed" if result.get("ok") else "Computer use run failed",
-                            revocation_reason=None if result.get("ok") else "permission_unavailable",
+                            summary=(
+                                "Computer use run cancelled"
+                                if was_cancelled
+                                else (
+                                    "Computer use run completed"
+                                    if result.get("ok")
+                                    else "Computer use run failed"
+                                )
+                            ),
+                            revocation_reason=(
+                                "user_stopped"
+                                if was_cancelled
+                                else (None if result.get("ok") else "permission_unavailable")
+                            ),
                         )
                     # Fake stream for UI
                     emit_text_as_deltas(self.wfile, text, chunk=80)

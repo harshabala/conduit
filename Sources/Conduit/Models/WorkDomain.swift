@@ -240,6 +240,7 @@ struct FocusedAppContext: Equatable {
     var secureFieldActive: Bool
     var isExcluded: Bool
     var axTrusted: Bool
+    var isTCCDialog: Bool
     var updatedAt: Date
 
     static let empty = FocusedAppContext(
@@ -249,10 +250,12 @@ struct FocusedAppContext: Equatable {
         secureFieldActive: false,
         isExcluded: false,
         axTrusted: false,
+        isTCCDialog: false,
         updatedAt: Date()
     )
 
     var displayLine: String {
+        if isTCCDialog { return "Privacy dialog · capture paused" }
         if isExcluded { return "\(appName) (excluded)" }
         if secureFieldActive { return "\(appName) · secure field (hidden)" }
         if windowTitle.isEmpty { return appName }
@@ -261,6 +264,7 @@ struct FocusedAppContext: Equatable {
 
     /// Context safe to send to a model (never includes secure field contents).
     var promptSnippet: String {
+        if isTCCDialog { return "A macOS privacy dialog is focused; do not observe or control it." }
         if isExcluded { return "Focused app is excluded from sensing." }
         if secureFieldActive {
             return "User is in \(appName) with a secure text field active; do not request or assume password contents."

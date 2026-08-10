@@ -23,6 +23,21 @@ final class ComputerUseActivityTests: XCTestCase {
             ComputerUseSafety.evaluate(ComputerUseSafetyContext(approvalBound: true, hardBlocked: true)),
             .blocked(.hardBlocked)
         )
+        XCTAssertEqual(
+            ComputerUseSafety.evaluate(ComputerUseSafetyContext(approvalBound: true, tccDialogActive: true)),
+            .blocked(.tccDialog)
+        )
+    }
+
+    func testPromptPolicyHardBlocksConsequentialActions() {
+        XCTAssertEqual(
+            ComputerUsePromptPolicy.hardBlockReason(for: "Delete the selected records"),
+            .hardBlocked
+        )
+        XCTAssertEqual(
+            ComputerUsePromptPolicy.hardBlockReason(for: "Open the calendar and find Friday"),
+            nil
+        )
     }
 
     func testActivityProjectionNeverIncludesRawPrompt() {

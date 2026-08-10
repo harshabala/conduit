@@ -3,8 +3,10 @@
 **Scope:** M1 conversational shell, M2 Work Mode, M3 safe execution, and the
 optional Super integrations already present in the app.
 
-**Out of scope:** Obsidian/QMD durable memory, continuous journal capture, and
-unbounded autonomous computer use. Those belong to a separate M4 plan.
+**M4 additions in this branch:** explicit local memory snapshots, opt-in Work
+Journal capture, visible agent presence, and bounded computer-use lifecycle
+observability. QMD indexing, silent background capture, and unbounded
+autonomous computer use remain out of scope.
 
 ## Automated gate
 
@@ -35,15 +37,22 @@ unbounded autonomous computer use. Those belong to a separate M4 plan.
 - [ ] Chat streaming can be stopped and the local runtime can be restarted.
 - [ ] Super status failure presents a plain recovery path.
 - [ ] No API key or full computer-use prompt appears in logs or audit previews.
+- [ ] Presence dock shows all five mark states and reduced-motion behavior.
+- [ ] Work Journal is off by default, pauses, ends, and records privacy gaps.
+- [ ] Memory saves only after an explicit action and relaunch reuses vault authorization.
+- [ ] Computer-use approval is target-bound; Stop, target change, secure field,
+      and excluded-app paths leave redacted audit events.
+- [ ] Permission doctor distinguishes Accessibility, Screen Recording, and
+      computer-use approval.
 
 ## Release evidence
 
-## Current evidence — 2026-08-07
+## Current evidence — 2026-08-10
 
 - Working branch: `conduit/alpha-completion`; controller verification evidence
   was collected on the reviewed worktree during Task 5.
 - `swift build -c release`: pass (exit 0; `Build complete!`).
-- Sidecar unit tests: pass (3 tests, exit 0).
+- Sidecar unit tests: pass (5 tests, exit 0).
 - `./scripts/smoke_protocol.sh`: controller verification outside the worker
   sandbox passed on isolated port `18742`: unauthorized health returned `401`,
   authenticated health returned `200` with status `ok`, and the message stream
@@ -55,7 +64,7 @@ unbounded autonomous computer use. Those belong to a separate M4 plan.
 - `swift test`: blocked under the installed Command Line Tools; it exits 1
   with `unable to resolve module dependency: 'XCTest'`. Full Xcode is not
   installed at `/Applications/Xcode.app`.
-- All manual macOS, provider, and TCC journey items remain unchecked; no
-  interactive journey was performed.
-- M4 durable memory and continuous journal capture remain out of scope and are
-  not claimed as shipped.
+- Native M4 integration compiles with `swift build -c release`; interactive
+  TCC/UI validation remains unchecked.
+- `swift test` remains blocked under the installed Command Line Tools; full
+  Xcode is required for XCTest.

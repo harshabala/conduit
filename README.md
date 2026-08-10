@@ -6,7 +6,9 @@ engines.
 
 The current alpha includes the M1 conversational shell, M2 objective-based Work
 Mode, M3 risk-gated actions, and optional Hermes/Dayflow/Computer Use bridges.
-Durable Obsidian/QMD memory is planned for M4 and is not represented as shipped.
+The M4 continuity slice adds visible agent presence, opt-in local Work Journal,
+and explicit sanitized Markdown snapshots. QMD indexing, silent background
+capture, and unbounded autonomous computer use remain out of scope.
 
 ## Requirements
 
@@ -36,7 +38,15 @@ Or:
    - **Deep Work** — Gemini
 4. Start chatting — streamed reply in the rail.
 5. Work tab — create an objective, choose a work app, and continue the session.
-6. Quit and reopen — keys (Keychain), objectives, sessions, and onboarding completion persist.
+6. Review the permission doctor. Accessibility is for focus/approved UI actions;
+   Screen Recording is optional for local Work Journal screenshots; computer use
+   still requires separate per-run approval.
+7. In Work, enable local capture only for the session you want logged. Pause or
+   end it at any time; secure fields and excluded apps appear as gaps.
+8. Save to memory only with the explicit **Save current session** action after
+   selecting a vault in Settings.
+9. Quit and reopen — keys (Keychain), objectives, sessions, vault authorization,
+   and onboarding completion persist.
 
 To replay onboarding: **Settings → Show onboarding again**.
 
@@ -65,7 +75,8 @@ Sidecar: `Sidecar/conduit_runtime/server.py` on `127.0.0.1:8742`.
 | M2 Objective Work Mode | **Done** — Work tab, plans, tiling, focus sensing |
 | M3 Safe execution | **Done** — Actions tab, approvals, audit |
 | **Super forks** | **Done** — Hermes + Dayflow + CUA in vendor/ + Super tab |
-| M4 Durable continuity | **Not shipped** — Obsidian/QMD design and integration remain separate work |
+| M4 Agent presence & safety | **In progress** — mark dock, Work Journal, permission doctor, and CUA lifecycle are integrated; manual TCC validation remains |
+| M4 Explicit memory | **Alpha slice** — sanitized Markdown snapshots; QMD indexing remains separate |
 
 ## Alpha verification
 

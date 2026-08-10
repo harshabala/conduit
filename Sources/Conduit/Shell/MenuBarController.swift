@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import ConduitCore
 import SwiftUI
 
 final class MenuBarController: NSObject, NSMenuDelegate {
@@ -6,6 +8,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let appModel: AppModel
     /// Single menu instance; contents rebuilt when about to open (no 1s timer).
     private let menu = NSMenu()
+    private var cancellables = Set<AnyCancellable>()
+    private var animationTimer: Timer?
+    private var markPhase: CGFloat = 0
+    private var presenceSnapshot = AgentPresenceSnapshot.defaultSnapshot
+    private let motionPreferences = ConduitMotionPreferences()
 
     var onToggleRail: (() -> Void)?
     var onOpenSettings: (() -> Void)?
@@ -17,29 +24,77 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         super.init()
 
-        if let button = statusItem.button {
-            if let brand = BrandAssets.menuBarIcon() {
-                // Template monochrome C — macOS tints for light/dark menu bar
-                brand.isTemplate = true
-                // Explicit point size so the status item doesn't shrink the glyph
-                let pt = BrandAssets.menuBarPoints
-                brand.size = NSSize(width: pt, height: pt)
-                button.image = brand
-                button.imagePosition = .imageOnly
-            } else {
-                button.image = NSImage(
-                    systemSymbolName: "bolt.horizontal.circle.fill",
-                    accessibilityDescription: "Conduit"
-                )
-                button.image?.isTemplate = true
+        appModel.$presenceSnapshot
+            .receive(on: RunLoop.main)
+            .sink { [weak self] snapshot in
+                self?.presenceSnapshot = snapshot
+                self?.updateMarkAnimation()
             }
-            button.image?.accessibilityDescription = "Conduit"
+            .store(in: &cancellables)
+
+        motionPreferences.$reduceMotion
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                self?.updateMarkAnimation()
+            }
+            .store(in: &cancellables)
+
+        if let button = statusItem.button {
+            renderMark()
+            button.imagePosition = .imageOnly
+            button.image?.accessibilityDescription = accessibilityDescription
             button.toolTip = "Conduit"
         }
 
         menu.delegate = self
         statusItem.menu = menu
         rebuildMenu()
+    }
+
+    deinit {
+        animationTimer?.invalidate()
+    }
+
+    private func updateMarkAnimation() {
+        let shouldAnimate = ConduitMarkMotionPolicy.animates(
+            state: presenceSnapshot.state,
+            phase: presenceSnapshot.phase,
+            reduceMotion: motionPreferences.reduceMotion
+        )
+        animationTimer?.invalidate()
+        animationTimer = nil
+        if shouldAnimate {
+            animationTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+                guard let self else { return }
+                self.markPhase = (self.markPhase + (1.0 / 30.0)).truncatingRemainder(dividingBy: 1)
+                self.renderMark()
+            }
+        }
+        renderMark()
+    }
+
+    private func renderMark() {
+        guard let button = statusItem.button else { return }
+        let pointSize = BrandAssets.menuBarPoints
+        let image = ConduitMarkRenderer.image(
+            state: presenceSnapshot.state,
+            phase: markPhase,
+            size: pointSize,
+            scale: 2,
+            appearance: nil,
+            template: true
+        )
+        image.isTemplate = true
+        image.size = NSSize(width: pointSize, height: pointSize)
+        image.accessibilityDescription = accessibilityDescription
+        button.image = image
+    }
+
+    private var accessibilityDescription: String {
+        if let target = presenceSnapshot.targetApp {
+            return "Conduit, \(presenceSnapshot.state.rawValue), controlling \(target)"
+        }
+        return "Conduit, \(presenceSnapshot.summary)"
     }
 
     // MARK: - NSMenuDelegate
@@ -55,7 +110,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
 
         let status = NSMenuItem(
-            title: "Status: \(appModel.status.rawValue) — \(appModel.statusDetail)",
+            title: "Status: \(appModel.status.rawValue) · \(presenceSnapshot.summary)",
             action: nil,
             keyEquivalent: ""
         )

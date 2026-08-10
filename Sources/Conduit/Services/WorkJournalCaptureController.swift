@@ -3,6 +3,7 @@ import Combine
 import ConduitCore
 import CoreImage
 import CoreMedia
+import CoreGraphics
 import ScreenCaptureKit
 
 /// Opt-in ScreenCaptureKit fallback. Accessibility/focus context remains the
@@ -11,6 +12,7 @@ import ScreenCaptureKit
 final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOutput, SCStreamDelegate {
     @Published private(set) var state: JournalCaptureState = .off
     @Published private(set) var lastGapReason: JournalGapReason?
+    var onEvent: ((JournalEvent) -> Void)?
 
     private let store: WorkJournalStore
     private let focusProvider: () -> FocusedAppContext
@@ -23,6 +25,9 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
     private var targetBundleID: String?
     private var lastGapAt: Date?
     private var lastGap: JournalGapReason?
+    private var lifecycleGeneration: UInt64 = 0
+    private var startTask: Task<Void, Never>?
+    private var stopTask: Task<Void, Never>?
 
     init(
         store: WorkJournalStore = WorkJournalStore(),
@@ -39,34 +44,41 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
 
     func enable() {
         guard state == .off || state == .ended || state == .unavailable else { return }
+        let generation = beginLifecycle()
         state = (try? WorkJournalPolicy.transition(state, command: .enable)) ?? .armed
-        Task { [weak self] in
-            await self?.configureAndStart()
+        startTask = Task { [weak self] in
+            await self?.configureAndStart(generation: generation)
         }
     }
 
     func pause() {
         guard state == .capturing else { return }
+        let generation = beginLifecycle()
         state = (try? WorkJournalPolicy.transition(state, command: .pause)) ?? .paused
-        Task { [weak self] in await self?.stopStream() }
+        stopTask = Task { [weak self] in await self?.stopStream(generation: generation) }
     }
 
     func resume() {
         guard state == .paused else { return }
+        let generation = beginLifecycle()
         state = (try? WorkJournalPolicy.transition(state, command: .resume)) ?? .capturing
-        Task { [weak self] in await self?.configureAndStart(reuseState: true) }
+        startTask = Task { [weak self] in
+            await self?.configureAndStart(generation: generation, reuseState: true)
+        }
     }
 
     func end() {
         guard state == .armed || state == .capturing || state == .paused else { return }
+        let generation = beginLifecycle()
         state = (try? WorkJournalPolicy.transition(state, command: .end)) ?? .ended
-        Task { [weak self] in await self?.stopStream() }
+        stopTask = Task { [weak self] in await self?.stopStream(generation: generation) }
     }
 
     func disable() {
         guard state != .capturing else { return }
+        let generation = beginLifecycle()
         state = (try? WorkJournalPolicy.transition(state, command: .disable)) ?? .off
-        Task { [weak self] in await self?.stopStream() }
+        stopTask = Task { [weak self] in await self?.stopStream(generation: generation) }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -77,8 +89,18 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
               let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
             return
         }
+        let generation = lifecycleGeneration
+        let expectedTargetBundleID = targetBundleID
+        let sessionID = sessionIDProvider()
+        let objectiveID = objectiveIDProvider()
         Task { [weak self] in
-            await self?.persistFrame(png)
+            await self?.persistFrame(
+                png,
+                generation: generation,
+                expectedTargetBundleID: expectedTargetBundleID,
+                sessionID: sessionID,
+                objectiveID: objectiveID
+            )
         }
     }
 
@@ -91,39 +113,45 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
         }
     }
 
-    private func configureAndStart(reuseState: Bool = false) async {
+    private func configureAndStart(generation: UInt64, reuseState: Bool = false) async {
         do {
+            guard isCurrent(generation) else { return }
             let context = focusProvider()
+            let screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
             guard !context.bundleID.isEmpty else {
-                recordGap(.accessibilityUnavailable, summary: "No focused app is available")
-                if !reuseState { state = .armed }
+                recordGap(.accessibilityUnavailable, summary: "No focused app is available", generation: generation)
+                markStartUnavailable(reuseState: reuseState)
                 return
             }
+            guard isCurrent(generation) else { return }
             if case let .gap(reason) = WorkJournalPolicy.frameDecision(
                 JournalCaptureContext(
                     state: .capturing,
                     isExcluded: context.isExcluded,
                     secureFieldActive: context.secureFieldActive,
                     axTrusted: context.axTrusted,
-                    screenRecordingAuthorized: true,
+                    screenRecordingAuthorized: screenRecordingAuthorized,
+                    isTCCDialog: context.isTCCDialog,
                     targetBundleMatchesFocus: true
                 )
             ) {
-                recordGap(reason, summary: gapSummary(reason))
-                if !reuseState { state = .armed }
+                recordGap(reason, summary: gapSummary(reason), generation: generation)
+                markStartUnavailable(reuseState: reuseState)
                 return
             }
 
             let content = try await shareableContent()
+            guard isCurrent(generation) else { return }
             guard let window = content.windows.first(where: {
                 $0.isOnScreen && $0.windowLayer == 0 && $0.owningApplication?.bundleIdentifier == context.bundleID
             }) else {
-                recordGap(.targetChanged, summary: "Focused app window is unavailable")
-                if !reuseState { state = .armed }
+                recordGap(.targetChanged, summary: "Focused app window is unavailable", generation: generation)
+                markStartUnavailable(reuseState: reuseState)
                 return
             }
 
             await stopStream()
+            guard isCurrent(generation) else { return }
             let filter = SCContentFilter(desktopIndependentWindow: window)
             let configuration = SCStreamConfiguration()
             configuration.width = max(Int(window.frame.width * 2), 2)
@@ -135,16 +163,38 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
             let newStream = SCStream(filter: filter, configuration: configuration, delegate: self)
             try newStream.addStreamOutput(self, type: .screen, sampleHandlerQueue: outputQueue)
             try await newStream.startCapture()
+            guard isCurrent(generation) else {
+                try? await newStream.stopCapture()
+                return
+            }
             stream = newStream
             targetBundleID = context.bundleID
             state = .capturing
+        } catch is CancellationError {
+            return
         } catch {
+            guard isCurrent(generation) else { return }
             state = .unavailable
-            recordGap(.screenRecordingUnavailable, summary: "Screen recording permission is unavailable")
+            recordGap(
+                .screenRecordingUnavailable,
+                summary: "Screen recording permission is unavailable",
+                generation: generation
+            )
         }
     }
 
-    private func stopStream() async {
+    private func markStartUnavailable(reuseState: Bool) {
+        state = reuseState ? .unavailable : .armed
+    }
+
+    private func stopStream(generation: UInt64? = nil) async {
+        if let generation,
+           !isCurrent(generation),
+           state != .paused,
+           state != .ended,
+           state != .off {
+            return
+        }
         guard let stream else { return }
         try? await stream.stopCapture()
         self.stream = nil
@@ -163,38 +213,55 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
         }
     }
 
-    private func persistFrame(_ png: Data) async {
+    private func persistFrame(
+        _ png: Data,
+        generation: UInt64,
+        expectedTargetBundleID: String?,
+        sessionID: String,
+        objectiveID: String?
+    ) async {
+        guard isCurrent(generation), state == .capturing else { return }
         let context = focusProvider()
-        let targetMatches = targetBundleID == nil || targetBundleID == context.bundleID
+        let targetMatches = expectedTargetBundleID == nil || expectedTargetBundleID == context.bundleID
+        let screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
         let captureContext = JournalCaptureContext(
             state: state,
             isExcluded: context.isExcluded,
             secureFieldActive: context.secureFieldActive,
             axTrusted: context.axTrusted,
-            screenRecordingAuthorized: true,
+            screenRecordingAuthorized: screenRecordingAuthorized,
+            isTCCDialog: context.isTCCDialog,
             targetBundleMatchesFocus: targetMatches
         )
         switch WorkJournalPolicy.frameDecision(captureContext) {
         case .capture:
+            guard isCurrent(generation), state == .capturing else { return }
             let event = JournalEvent(
                 source: .screenCapture,
                 kind: .screenshot,
-                sessionID: sessionIDProvider(),
-                objectiveID: objectiveIDProvider(),
+                sessionID: sessionID,
+                objectiveID: objectiveID,
                 appName: context.appName,
                 summary: "Local screen frame captured"
             )
             do {
-                _ = try await store.append(event, frameData: png)
+                let stored = try await store.append(event, frameData: png)
+                guard isCurrent(generation) else { return }
+                onEvent?(stored)
             } catch {
-                recordGap(.screenRecordingUnavailable, summary: "Local frame storage is unavailable")
+                recordGap(
+                    .screenRecordingUnavailable,
+                    summary: "Local frame storage is unavailable",
+                    generation: generation
+                )
             }
         case let .gap(reason):
-            recordGap(reason, summary: gapSummary(reason))
+            recordGap(reason, summary: gapSummary(reason), generation: generation)
         }
     }
 
-    private func recordGap(_ reason: JournalGapReason, summary: String) {
+    private func recordGap(_ reason: JournalGapReason, summary: String, generation: UInt64? = nil) {
+        if let generation, !isCurrent(generation) { return }
         let now = Date()
         if lastGap == reason, let lastGapAt, now.timeIntervalSince(lastGapAt) < 5 {
             return
@@ -211,9 +278,24 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
             appName: focusProvider().appName,
             summary: summary
         )
-        Task { [store] in
-            try? await store.append(event)
+        Task { [store, weak self] in
+            if let generation, let self, !self.isCurrent(generation) { return }
+            if let stored = try? await store.append(event) {
+                if let generation, let self, !self.isCurrent(generation) { return }
+                self?.onEvent?(stored)
+            }
         }
+    }
+
+    private func beginLifecycle() -> UInt64 {
+        lifecycleGeneration &+= 1
+        startTask?.cancel()
+        stopTask?.cancel()
+        return lifecycleGeneration
+    }
+
+    private func isCurrent(_ generation: UInt64) -> Bool {
+        !Task.isCancelled && lifecycleGeneration == generation
     }
 
     private func gapSummary(_ reason: JournalGapReason) -> String {

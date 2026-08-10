@@ -75,19 +75,17 @@ public enum DayflowJournalMapper {
         }
 
         return projection.cards.enumerated().compactMap { index, card in
-            let title = [card.title, card.summary]
-                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-                .filter { !$0.isEmpty }
-                .joined(separator: " — ")
-            guard !title.isEmpty else { return nil }
+            // Dayflow cards can contain window-derived text. Keep the journal
+            // projection categorical and bounded; raw titles/summaries never
+            // become durable Conduit events or memory-export input.
+            let category = safeCategory(card.category)
             return JournalEvent(
                 id: card.id.map { "dayflow_\($0)" } ?? "dayflow_\(index)",
                 at: parseDate(card.start) ?? now,
                 source: .dayflow,
                 kind: .dayflow,
                 sessionID: sessionID,
-                appName: card.category,
-                summary: "Dayflow: \(title)"
+                summary: category.map { "Dayflow activity: \($0)" } ?? "Dayflow activity recorded"
             )
         }
     }
@@ -115,5 +113,16 @@ public enum DayflowJournalMapper {
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds, .withColonSeparatorInTimeZone]
         return formatter.date(from: value) ?? ISO8601DateFormatter().date(from: value)
+    }
+
+    private static func safeCategory(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let cleaned = ConduitLog.redact(value)
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return nil }
+        return String(cleaned.prefix(80))
     }
 }

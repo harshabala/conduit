@@ -186,9 +186,11 @@ actor SidecarHTTPClient {
             if trimmed.hasPrefix(":") { continue }
             if trimmed.hasPrefix("data:") || trimmed.hasPrefix("{") {
                 let event = RuntimeSSEParser.parse(dataLine: trimmed)
+                if case let .runtimeError(code, message) = event {
+                    throw RuntimeClientError.streamFailed("\(code): \(message)")
+                }
                 onEvent(event)
                 if case .done = event { break }
-                if case .runtimeError = event { break }
             }
         }
     }
@@ -210,6 +212,10 @@ actor SidecarHTTPClient {
     func installCUA() async throws -> [String: Any] {
         let data = try await post(path: "/v1/super/cua/install", body: [:])
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+    }
+
+    func cancelComputerUse(runID: String) async throws {
+        _ = try await post(path: "/v1/agent/cancel", body: ["run_id": runID])
     }
 
     func hermesChat(prompt: String, computerUse: Bool) async throws -> String {

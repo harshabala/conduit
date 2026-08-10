@@ -46,8 +46,13 @@ final class ActionPipeline {
     /// Truncate CU prompt for audit storage (do not persist multi-paragraph secrets).
     static func truncatedCUPreview(_ text: String) -> String {
         let limit = cuAuditPreviewLimit
-        if text.count <= limit { return text }
-        return String(text.prefix(limit)) + "…"
+        let normalized = ConduitLog.redact(text)
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if normalized.count <= limit { return normalized }
+        return String(normalized.prefix(limit)) + "…"
     }
 
     private func clearComputerUseBind(on model: AppModel) {
@@ -182,12 +187,56 @@ final class ActionPipeline {
         originTab: RailTab
     ) -> Bool {
         guard wantCU else { return true }
+        if let reason = ComputerUsePromptPolicy.hardBlockReason(for: promptPreview) {
+            emitBlockedComputerUse(
+                on: model,
+                promptPreview: promptPreview,
+                reason: reason,
+                summary: "Computer use is hard-blocked for this action"
+            )
+            clearComputerUseBind(on: model)
+            model.selectedTab = .actions
+            return false
+        }
+        if !model.accessibilityTrusted {
+            emitBlockedComputerUse(
+                on: model,
+                promptPreview: promptPreview,
+                reason: .permissionUnavailable,
+                summary: "Computer use requires Accessibility permission"
+            )
+            clearComputerUseBind(on: model)
+            model.selectedTab = .actions
+            return false
+        }
+        if model.lastFocusContext.bundleID.isEmpty {
+            emitBlockedComputerUse(
+                on: model,
+                promptPreview: promptPreview,
+                reason: .targetChanged,
+                summary: "Computer use needs a focused target app"
+            )
+            clearComputerUseBind(on: model)
+            model.selectedTab = .actions
+            return false
+        }
         if model.lastFocusContext.secureFieldActive {
             emitBlockedComputerUse(
                 on: model,
                 promptPreview: promptPreview,
                 reason: .secureField,
                 summary: "Computer use blocked while a secure field is focused"
+            )
+            clearComputerUseBind(on: model)
+            model.selectedTab = .actions
+            return false
+        }
+        if model.lastFocusContext.isTCCDialog {
+            emitBlockedComputerUse(
+                on: model,
+                promptPreview: promptPreview,
+                reason: .tccDialog,
+                summary: "Computer use is blocked while a macOS privacy dialog is focused"
             )
             clearComputerUseBind(on: model)
             model.selectedTab = .actions
@@ -282,6 +331,35 @@ final class ActionPipeline {
             clearComputerUseBind(on: model)
             return false
         }
+        let targetMatches = approvedTargetBundleID(on: model).map {
+            $0 == currentTargetBundleID(on: model)
+        } ?? true
+        let promptMatches = model.computerUseApprovedPromptHash.map {
+            Self.stablePromptHash(promptPreview) == $0
+        } ?? true
+        let safetyContext = ComputerUseSafetyContext(
+            approvalBound: true,
+                promptHashMatches: promptMatches,
+                targetMatches: targetMatches,
+                secureFieldActive: model.lastFocusContext.secureFieldActive,
+                tccDialogActive: model.lastFocusContext.isTCCDialog,
+                excludedApp: model.lastFocusContext.isExcluded,
+                hardBlocked: ComputerUsePromptPolicy.hardBlockReason(for: promptPreview) != nil
+            )
+        if case let .blocked(reason) = ComputerUseSafety.evaluate(safetyContext) {
+            if let actionID = model.computerUseApprovedActionID,
+               let action = model.actionLog.first(where: { $0.id == actionID }) {
+                emitComputerUseEvent(
+                    on: model,
+                    action: action,
+                    phase: .cancelled,
+                    summary: "Computer-use safety check blocked the run",
+                    reason: reason
+                )
+            }
+            clearComputerUseBind(on: model)
+            return false
+        }
         clearComputerUseBind(on: model)
         return true
     }
@@ -331,9 +409,9 @@ final class ActionPipeline {
         // Computer-use consent (typed or legacy openApp placeholder) — one-shot flag only; never ActionExecutor
         if isComputerUseConsent(model.actionLog[idx]) {
             let action = model.actionLog[idx]
-            model.actionLog[idx].status = .succeeded
+            model.actionLog[idx].status = .approved
             model.actionLog[idx].decidedAt = Date()
-            model.actionLog[idx].completedAt = Date()
+            model.actionLog[idx].completedAt = nil
             model.actionLog[idx].evidence = "User approved one Hermes computer-use run"
             model.computerUseApprovedForNextRun = true
             model.computerUseApprovedActionID = action.id
@@ -398,6 +476,21 @@ final class ActionPipeline {
             )
         }
         model.actionFeedback = "Action cancelled"
+    }
+
+    /// Revokes the currently pending or one-shot approved computer-use grant.
+    /// This never reaches ActionExecutor; it only clears the consent binding
+    /// and leaves the normal redacted cancellation event in the audit trail.
+    func revokeComputerUseApproval(on model: AppModel) {
+        if let approvedID = model.computerUseApprovedActionID {
+            rejectAction(on: model, id: approvedID)
+            return
+        }
+        if let pending = model.actionLog.first(where: {
+            isComputerUseConsent($0) && $0.status == .awaitingApproval
+        }) {
+            rejectAction(on: model, id: pending.id)
+        }
     }
 
     func executeAction(on model: AppModel, id: String) async {

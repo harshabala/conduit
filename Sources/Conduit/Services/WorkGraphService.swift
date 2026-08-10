@@ -149,7 +149,12 @@ final class WorkGraphService {
     }
 
     func recordFocusEvent(on model: AppModel, _ ctx: FocusedAppContext) {
-        guard !model.sensingPaused, !ctx.bundleID.isEmpty else { return }
+        guard !model.sensingPaused,
+              !ctx.bundleID.isEmpty,
+              !ctx.isExcluded,
+              !ctx.secureFieldActive,
+              !ctx.isTCCDialog,
+              ctx.axTrusted else { return }
         guard let sIdx = model.sessions.firstIndex(where: { $0.id == model.sessionID }) else { return }
         let last = model.sessions[sIdx].appTimeline.last
         // Debounce identical focus
@@ -167,7 +172,6 @@ final class WorkGraphService {
         }
         if let objID = model.activeObjectiveID,
            let oIdx = model.objectives.firstIndex(where: { $0.id == objID }),
-           !ctx.isExcluded,
            !model.objectives[oIdx].relatedApps.contains(ctx.bundleID) {
             model.objectives[oIdx].relatedApps.append(ctx.bundleID)
         }

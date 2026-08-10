@@ -69,6 +69,12 @@ final class FocusSensor: ObservableObject {
             secure = snapshot.secureFieldActive
         }
 
+        let tccDialog = Self.isLikelyTCCDialog(
+            bundleID: bundle,
+            appName: name,
+            windowTitle: title
+        )
+
         // Never include secure field values — we only flag presence
         context = FocusedAppContext(
             bundleID: bundle,
@@ -77,6 +83,7 @@ final class FocusSensor: ObservableObject {
             secureFieldActive: secure,
             isExcluded: excluded,
             axTrusted: trusted,
+            isTCCDialog: tccDialog,
             updatedAt: Date()
         )
     }
@@ -114,5 +121,29 @@ final class FocusSensor: ObservableObject {
             }
         }
         return AXSnap(title: title, secureFieldActive: secure)
+    }
+
+    private static func isLikelyTCCDialog(
+        bundleID: String,
+        appName: String,
+        windowTitle: String
+    ) -> Bool {
+        let bundle = bundleID.lowercased()
+        let app = appName.lowercased()
+        let title = windowTitle.lowercased()
+        if bundle == "com.apple.securityagent" {
+            return true
+        }
+        let settingsApp = bundle.contains("systemsettings")
+            || bundle.contains("systempreferences")
+            || app.contains("system settings")
+            || app.contains("system preferences")
+        guard settingsApp else { return false }
+        let privacyTerms = [
+            "privacy", "security", "screen recording", "accessibility",
+            "automation", "full disk access", "input monitoring", "microphone",
+            "camera", "allow", "permission"
+        ]
+        return privacyTerms.contains { title.contains($0) }
     }
 }

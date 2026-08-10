@@ -44,4 +44,13 @@ public enum ConduitMarkMotionPolicy {
             return false
         }
     }
+
+    public static func animates(
+        state: AgentPresenceState,
+        phase: AgentActivityPhase?,
+        reduceMotion: Bool
+    ) -> Bool {
+        guard phase != .blocked, phase != .failed else { return false }
+        return animates(state: state, reduceMotion: reduceMotion)
+    }
 }

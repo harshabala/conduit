@@ -18,9 +18,12 @@ public enum ComputerUseRevocationReason: String, Codable, Equatable, Sendable {
     case targetChanged = "target_changed"
     case secureField = "secure_field"
     case excludedApp = "excluded_app"
+    case tccDialog = "tcc_dialog"
     case hardBlocked = "hard_blocked"
     case permissionUnavailable = "permission_unavailable"
     case runtimeFailed = "runtime_failed"
+    case preferenceDisabled = "preference_disabled"
+    case objectiveChanged = "objective_changed"
     case sessionEnded = "session_ended"
 }
 
@@ -109,6 +112,7 @@ public struct ComputerUseSafetyContext: Equatable, Sendable {
     public let promptHashMatches: Bool
     public let targetMatches: Bool
     public let secureFieldActive: Bool
+    public let tccDialogActive: Bool
     public let excludedApp: Bool
     public let hardBlocked: Bool
 
@@ -117,6 +121,7 @@ public struct ComputerUseSafetyContext: Equatable, Sendable {
         promptHashMatches: Bool = true,
         targetMatches: Bool = true,
         secureFieldActive: Bool = false,
+        tccDialogActive: Bool = false,
         excludedApp: Bool = false,
         hardBlocked: Bool = false
     ) {
@@ -124,6 +129,7 @@ public struct ComputerUseSafetyContext: Equatable, Sendable {
         self.promptHashMatches = promptHashMatches
         self.targetMatches = targetMatches
         self.secureFieldActive = secureFieldActive
+        self.tccDialogActive = tccDialogActive
         self.excludedApp = excludedApp
         self.hardBlocked = hardBlocked
     }
@@ -137,12 +143,33 @@ public enum ComputerUseSafetyDecision: Equatable, Sendable {
 public enum ComputerUseSafety {
     public static func evaluate(_ context: ComputerUseSafetyContext) -> ComputerUseSafetyDecision {
         if context.hardBlocked { return .blocked(.hardBlocked) }
+        if context.tccDialogActive { return .blocked(.tccDialog) }
         if context.secureFieldActive { return .blocked(.secureField) }
         if context.excludedApp { return .blocked(.excludedApp) }
         if !context.targetMatches { return .blocked(.targetChanged) }
         if !context.promptHashMatches { return .blocked(.promptChanged) }
         if !context.approvalBound { return .blocked(.userRejected) }
         return .allowed
+    }
+}
+
+/// Conservative local classifier for irreversible or externally consequential
+/// computer-use prompts. These stay hard-blocked in the alpha even after R3
+/// approval; they need a dedicated, action-specific flow later.
+public enum ComputerUsePromptPolicy {
+    public static func hardBlockReason(for prompt: String) -> ComputerUseRevocationReason? {
+        let normalized = prompt
+            .lowercased()
+            .replacingOccurrences(of: "\u{2019}", with: "'")
+            .replacingOccurrences(of: "-", with: " ")
+        let hardBlockedTerms = [
+            "delete", "remove", "erase", "purge", "destroy", "uninstall", "empty trash",
+            "buy", "purchase", "pay", "payment", "transfer money", "checkout", "place order", "subscribe",
+            "send email", "send a message", "send message", "post", "publish", "submit form", "invite",
+            "password", "passcode", "one time code", "one-time code", "otp", "security settings",
+            "privacy settings", "grant access", "change permissions", "administrator", "admin"
+        ]
+        return hardBlockedTerms.contains { normalized.contains($0) } ? .hardBlocked : nil
     }
 }
 

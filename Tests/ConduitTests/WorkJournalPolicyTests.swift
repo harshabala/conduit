@@ -30,11 +30,13 @@ final class WorkJournalPolicyTests: XCTestCase {
     func testProtectedContextsProduceVisibleGaps() {
         let secure = JournalCaptureContext(state: .capturing, secureFieldActive: true)
         let excluded = JournalCaptureContext(state: .capturing, isExcluded: true)
+        let tccDialog = JournalCaptureContext(state: .capturing, isTCCDialog: true)
         let paused = JournalCaptureContext(state: .paused)
         let targetChanged = JournalCaptureContext(state: .capturing, targetBundleMatchesFocus: false)
 
         XCTAssertEqual(WorkJournalPolicy.frameDecision(secure), .gap(.secureField))
         XCTAssertEqual(WorkJournalPolicy.frameDecision(excluded), .gap(.excludedApp))
+        XCTAssertEqual(WorkJournalPolicy.frameDecision(tccDialog), .gap(.tccDialog))
         XCTAssertEqual(WorkJournalPolicy.frameDecision(paused), .gap(.paused))
         XCTAssertEqual(WorkJournalPolicy.frameDecision(targetChanged), .gap(.targetChanged))
     }

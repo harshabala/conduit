@@ -70,6 +70,8 @@ Request:
   "session_id": "ses_...",
   "objective_id": null,
   "identity_id": "work_fast",
+  "computer_use": false,
+  "run_id": null,
   "messages": [
     { "role": "user", "content": "Hello" }
   ],
@@ -81,6 +83,10 @@ Request:
 }
 ```
 
+`run_id` is optional. Conduit sends a run ID only for an approved, one-shot
+computer-use run so lifecycle events can be correlated. The ID contains no raw
+prompt or screenshot data.
+
 Credentials are **request-scoped**. Sidecar must not persist them.
 
 SSE events (one JSON object per `data:` line):
@@ -90,9 +96,53 @@ SSE events (one JSON object per `data:` line):
 | `assistant.delta` | `{ "text": "..." }` |
 | `assistant.completed` | `{ "text": "full text" }` |
 | `runtime.error` | `{ "code": "...", "message": "..." }` |
+| `agent.event` | Redacted computer-use lifecycle event; see below |
 | `done` | `{}` |
 
+`agent.event` payload:
+
+```json
+{
+  "run_id": "cu_...",
+  "phase": "started",
+  "session_id": "ses_...",
+  "objective_id": null,
+  "prompt_hash": "...",
+  "target_app": null,
+  "summary": "Computer-use run started",
+  "revocation_reason": null
+}
+```
+
+The sidecar may emit `requested`, `previewed`, `approved`, `started`,
+`completed`, `cancelled`, `blocked`, or `failed`. `target_app` is optional on
+the wire; the native client may fill it from its already-approved focus
+context. Payloads are bounded and
+redacted: raw prompts, screenshots, credentials, and window titles are never
+included. Clients must ignore unknown SSE event types and continue consuming
+the stream.
+
 Secrets must never appear in error messages or logs.
+
+### `POST /v1/agent/cancel` → `agent.cancel`
+
+This authenticated, local-only endpoint is used by the native Stop control to
+cancel an owned computer-use process. It accepts only the opaque run ID that
+Conduit minted for the current approved run:
+
+```json
+{ "run_id": "cu_..." }
+```
+
+The response is always bounded and does not expose process details:
+
+```json
+{ "ok": true, "cancelled": true }
+```
+
+Cancellation is best effort at the process boundary; the native client records
+the user-visible cancellation immediately and the sidecar terminates the
+owned process group when it is still active.
 
 ## Status codes
 

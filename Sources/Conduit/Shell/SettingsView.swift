@@ -57,6 +57,12 @@ struct SettingsView: View {
                     }
                 }
 
+                sectionHeader("Permissions", subtitle: "Each capability is separate and user-controlled.")
+                permissionsSection
+
+                sectionHeader("Memory", subtitle: "Explicit local snapshots; no automatic vault writes.")
+                memorySection
+
                 sectionHeader(
                     "Observability",
                     subtitle: "Approvals and agent actions at a glance."
@@ -170,6 +176,124 @@ struct SettingsView: View {
 
                 ConduitSecondaryButton(title: "Open Actions") {
                     appModel.selectedTab = .actions
+                }
+            }
+        }
+    }
+
+    private var memorySection: some View {
+        ConduitCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "externaldrive")
+                        .foregroundStyle(ConduitTheme.body)
+                    Text(appModel.memoryVaultName ?? "No vault connected")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(ConduitTheme.ink)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+
+                Text("Conduit asks before saving a sanitized Markdown snapshot. The vault is accessed through a security-scoped bookmark and remains local to this Mac.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ConduitTheme.fgSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    ConduitPrimaryButton(title: "Choose vault", systemImage: "folder") {
+                        appModel.chooseMemoryVault()
+                    }
+                    ConduitSecondaryButton(title: "Test access") {
+                        appModel.testMemoryVault()
+                    }
+                }
+
+                if appModel.memoryVaultName != nil {
+                    ConduitSecondaryButton(title: "Disconnect vault") {
+                        appModel.clearMemoryVault()
+                    }
+                }
+
+                if let feedback = appModel.memoryFeedback {
+                    Text(feedback)
+                        .font(.system(size: 11))
+                        .foregroundStyle(ConduitTheme.fgSecondary)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private var permissionsSection: some View {
+        ConduitCard {
+            VStack(alignment: .leading, spacing: 10) {
+                permissionRow(
+                    title: "Accessibility",
+                    detail: "Focus context, Work Mode resizing, and approved UI actions.",
+                    granted: appModel.accessibilityTrusted,
+                    request: appModel.requestAccessibilityPermission,
+                    openSettings: appModel.openAccessibilitySettings
+                )
+                Divider().overlay(ConduitTheme.border)
+                permissionRow(
+                    title: "Screen Recording",
+                    detail: "Optional local screenshot fallback for an enabled Work Journal session.",
+                    granted: appModel.screenRecordingAuthorized,
+                    request: appModel.requestScreenRecordingPermission,
+                    openSettings: appModel.openScreenRecordingSettings
+                )
+                Divider().overlay(ConduitTheme.border)
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "cursorarrow.click.2")
+                            .foregroundStyle(ConduitTheme.body)
+                        Text("Computer use")
+                            .font(.system(size: 12, weight: .regular))
+                            .foregroundStyle(ConduitTheme.ink)
+                        Spacer()
+                        Text("Per-run approval")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(ConduitTheme.warning)
+                    }
+                    Text("Hermes computer use is optional, target-bound, and separately approved in Actions. Stop remains available while it is active.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(ConduitTheme.fgSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                ConduitSecondaryButton(title: "Refresh permission status") {
+                    appModel.refreshPermissions()
+                }
+            }
+        }
+    }
+
+    private func permissionRow(
+        title: String,
+        detail: String,
+        granted: Bool,
+        request: @escaping () -> Void,
+        openSettings: @escaping () -> Void
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: granted ? "checkmark.circle.fill" : "exclamationmark.circle")
+                    .foregroundStyle(granted ? ConduitTheme.success : ConduitTheme.warning)
+                Text(title)
+                    .font(.system(size: 12, weight: .regular))
+                    .foregroundStyle(ConduitTheme.ink)
+                Spacer()
+                Text(granted ? "Granted" : "Not granted")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(granted ? ConduitTheme.success : ConduitTheme.mute)
+            }
+            Text(detail)
+                .font(.system(size: 11))
+                .foregroundStyle(ConduitTheme.fgSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if !granted {
+                HStack(spacing: 8) {
+                    ConduitPrimaryButton(title: "Request " + title, action: request)
+                    ConduitSecondaryButton(title: "Open Settings", action: openSettings)
                 }
             }
         }

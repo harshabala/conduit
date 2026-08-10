@@ -41,7 +41,7 @@ Do not add a package dependency. Package.swift already includes all files under 
 - Create: Sources/ConduitCore/AgentActivity.swift
 - Create: Tests/ConduitTests/AgentActivityTests.swift
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Add tests for waiting-chat → thinking, running-chat → responding, approval → active, failed runtime → offline, and redacted bounded persistence:
 
@@ -84,7 +84,7 @@ func testPersistedSummaryIsRedactedAndBounded() {
 }
 ~~~
 
-- [ ] **Step 2: Run the focused test and verify the expected failure**
+- [x] **Step 2: Run the focused test and verify the expected failure**
 
 ~~~bash
 swift test --filter AgentActivityTests
@@ -92,7 +92,7 @@ swift test --filter AgentActivityTests
 
 Expected: failure because the activity types do not exist. If XCTest cannot resolve, record that limitation and use swift build for compile verification.
 
-- [ ] **Step 3: Implement the contract**
+- [x] **Step 3: Implement the contract**
 
 Create these public types in AgentActivity.swift:
 
@@ -183,7 +183,7 @@ public enum AgentPresenceReducer {
 
 The implementation must preserve this mapping and retain only safe target and summary fields.
 
-- [ ] **Step 4: Run tests and commit**
+- [x] **Step 4: Run tests and commit**
 
 ~~~bash
 swift test --filter AgentActivityTests
@@ -200,11 +200,11 @@ git commit -m "feat(core): add agent activity state contract"
 - Create: Sources/Conduit/Shell/AgentPresenceDock.swift
 - Create: Tests/ConduitTests/ConduitMarkGeometryTests.swift
 
-- [ ] **Step 1: Add geometry tests**
+- [x] **Step 1: Add geometry tests**
 
 Test that a 44-point mark has in-bounds arc/dot geometry, the dot is centered, and offline uses the muted palette. Test reduced-motion configuration through a pure ConduitMarkMotionPolicy value rather than reading AppKit in the test.
 
-- [ ] **Step 2: Implement deterministic geometry and image rendering**
+- [x] **Step 2: Implement deterministic geometry and image rendering**
 
 Put the pure geometry in ConduitCore so the existing ConduitCore-only test target can exercise it. Expose this API:
 
@@ -240,11 +240,11 @@ enum ConduitMarkRenderer {
 
 Draw the rounded-cap open C arc and center dot procedurally. Use the existing blue/cream gradient in the rail, an appearance-aware color image in the menu bar, and a template monochrome fallback. Phase may drive only breathing, dot, ring, and cursor effects.
 
-- [ ] **Step 3: Implement the dock**
+- [x] **Step 3: Implement the dock**
 
 AgentPresenceDock receives AgentPresenceSnapshot, capture state, computer-use state, and closures for Stop, capture toggle, and details. Use TimelineView(.animation) only for animated states and switch to static geometry/cross-fade under ConduitTheme.reduceMotion(). Keep the dock fixed at the rail bottom-left with a 44-point hit target and a stable accessibility label.
 
-- [ ] **Step 4: Build, test, and commit**
+- [x] **Step 4: Build, test, and commit**
 
 ~~~bash
 swift build -c debug
@@ -264,23 +264,23 @@ git commit -m "feat(ui): add procedural agent presence mark"
 - Create: Tests/ConduitTests/MemoryBridgeTests.swift
 - Create: Sources/Conduit/Services/MemoryVaultAccess.swift
 
-- [ ] **Step 1: Add failing pure tests**
+- [x] **Step 1: Add failing pure tests**
 
 Cover deterministic frontmatter/section order, YAML/Markdown escaping, empty markers, sorted app de-duplication, forbidden-field omission, append-only repeated saves, and temporary-file cleanup after atomic move failure.
 
-- [ ] **Step 2: Implement the narrow export projection**
+- [x] **Step 2: Implement the narrow export projection**
 
 The DTO contains only IDs/dates, objective title/outcome/status, plan descriptions/statuses, structured session outcome, and app names. Render Sources/Conduit/sessions/YYYY-MM-DD/<session-id>-<save-id>.md with source conduit, type session-summary, and schema 1. Never include transcript, window title, secure-field, raw AX, bundle ID, credential, or prompt data.
 
-- [ ] **Step 3: Implement the injectable atomic bridge**
+- [x] **Step 3: Implement the injectable atomic bridge**
 
 Define protocols for vault access, filesystem operations, save-ID generation, clock, and renderer. Render before directory creation; create the directory only during an explicit save; write a sibling temporary file; atomically move; remove temporary files on every failure; never replace existing files.
 
-- [ ] **Step 4: Implement the native bookmark adapter**
+- [x] **Step 4: Implement the native bookmark adapter**
 
 Use NSOpenPanel for directories only, store bookmark data under a dedicated UserDefaults key, resolve stale bookmarks, call startAccessingSecurityScopedResource() immediately before access, and stop access with defer. Keep this separate from CredentialsStore.
 
-- [ ] **Step 5: Run focused tests and commit**
+- [x] **Step 5: Run focused tests and commit**
 
 ~~~bash
 swift test --filter MemorySnapshotRendererTests
@@ -303,23 +303,23 @@ git commit -m "feat(memory): add explicit markdown snapshot bridge"
 - Create: Tests/ConduitTests/WorkJournalStoreTests.swift
 - Create: Tests/ConduitTests/DayflowJournalSourceTests.swift
 
-- [ ] **Step 1: Add policy/store tests**
+- [x] **Step 1: Add policy/store tests**
 
 Test off → armed → capturing → paused → capturing → ended, invalid transitions, secure/excluded gaps, bounded retention, and Dayflow present/absent/malformed responses.
 
-- [ ] **Step 2: Implement pure journal models and policy**
+- [x] **Step 2: Implement pure journal models and policy**
 
 Define JournalCaptureState, JournalSource, JournalEvent, and JournalGapReason. Capture is off by default, scoped to the current Work session, and refuses frame capture for secure fields, excluded apps, TCC dialogs, or paused periods.
 
-- [ ] **Step 3: Implement local storage**
+- [x] **Step 3: Implement local storage**
 
 Use an actor-owned JSONL store under Application Support/Conduit/journal/YYYY-MM-DD.jsonl and optional frames under journal-frames/YYYY-MM-DD/. Rotate daily, enforce an event/byte cap, delete old frames before metadata, and persist only redacted summaries plus relative local frame paths.
 
-- [ ] **Step 4: Implement source adapters**
+- [x] **Step 4: Implement source adapters**
 
 Map the existing /v1/super/dayflow response into read-only journal events. Implement WorkJournalCaptureController with explicit enable/pause/resume/end methods using ScreenCaptureKit; request Screen Recording only from enable, write frames through the store, and publish unavailable on interruption.
 
-- [ ] **Step 5: Build, test, and commit**
+- [x] **Step 5: Build, test, and commit**
 
 ~~~bash
 swift build -c debug
@@ -342,23 +342,23 @@ git commit -m "feat(journal): add opt-in local activity store"
 - Modify: Sidecar/conduit_runtime/server.py
 - Modify: Sidecar/tests/test_server.py
 
-- [ ] **Step 1: Add failing lifecycle tests**
+- [x] **Step 1: Add failing lifecycle tests**
 
 Cover requested/previewed/approved/started/completed, rejection, cancellation, target change, secure-field block, hard-blocked R4, bounded prompt preview, and Stop producing a cancelled event.
 
-- [ ] **Step 2: Implement pure computer-use events**
+- [x] **Step 2: Implement pure computer-use events**
 
 Add ComputerUseRunPhase, ComputerUseRunEvent, and typed revocation reasons. Project every event to a redacted AgentActivityEvent without raw prompt or screenshot data.
 
-- [ ] **Step 3: Emit native lifecycle events**
+- [x] **Step 3: Emit native lifecycle events**
 
 Keep the existing one-shot prompt hash and target binding. Emit events from ActionPipeline on proposal/approval/rejection and from RuntimeManager on dispatch/cancel/complete/failure. Do not broaden R4 policy.
 
-- [ ] **Step 4: Extend SSE compatibly**
+- [x] **Step 4: Extend SSE compatibly**
 
 Add optional run_id to MessageRequestDTO, parse agent.event into RuntimeSSEEvent, and make unknown event types remain unknown. Add sidecar tests proving existing delta/completed/done behavior and redaction remain unchanged.
 
-- [ ] **Step 5: Test and commit**
+- [x] **Step 5: Test and commit**
 
 ~~~bash
 swift build -c debug
@@ -380,27 +380,27 @@ git commit -m "feat(safety): add computer use lifecycle events"
 - Modify: Sources/Conduit/Shell/ActionsView.swift
 - Modify: Sources/Conduit/App/AppDelegate.swift
 
-- [ ] **Step 1: Add AppModel projections**
+- [x] **Step 1: Add AppModel projections**
 
 Add one activity store, journal store, and vault access service. Publish presence snapshot, capture state, safe timeline events, vault summary, and operation feedback. loadPersisted, session end, quit, view appearance, and timers must not save a vault snapshot or enable capture.
 
-- [ ] **Step 2: Wire runtime/action/focus events**
+- [x] **Step 2: Wire runtime/action/focus events**
 
 Map ready+idle to default, rail/menu interaction to active, waiting to thinking, streamed deltas/approved work to responding, and runtime failure/paused to offline. Forward focus events only through existing sensing/exclusion gates.
 
-- [ ] **Step 3: Mount presence and menu-bar parity**
+- [x] **Step 3: Mount presence and menu-bar parity**
 
 Place AgentPresenceDock below scrollable tab content. Update MenuBarController from presence changes, stop animation on termination, and retain existing menu rebuild behavior.
 
-- [ ] **Step 4: Add Work controls**
+- [x] **Step 4: Add Work controls**
 
 Add explicit capture enable/pause/resume/end, a compact safe timeline, and Save to memory. Explain missing objective/session or missing vault without exposing raw data.
 
-- [ ] **Step 5: Add Settings and Actions controls**
+- [x] **Step 5: Add Settings and Actions controls**
 
 Settings gets vault selection/test/clear and separate permission status. Actions shows active computer-use target/phase, safe summary, Stop, recovery, and existing approval cards.
 
-- [ ] **Step 6: Build and commit**
+- [x] **Step 6: Build and commit**
 
 ~~~bash
 swift build -c release
@@ -420,19 +420,19 @@ git commit -m "feat(shell): integrate agent presence and work controls"
 - Create: docs/product/m4-memory-journal-safety-acceptance.md
 - Modify: docs/contracts/runtime-protocol-v1.md
 
-- [ ] **Step 1: Add separate capability checks**
+- [x] **Step 1: Add separate capability checks**
 
 Expose Accessibility, Screen Recording, CUA driver, runtime health, and vault authorization independently. Copy must never imply that one permission grants another.
 
-- [ ] **Step 2: Document the manual journey**
+- [x] **Step 2: Document the manual journey**
 
 Document capture enable/pause/secure gaps, CUA approval/target invalidation/Stop/audit, Dayflow present/absent, explicit Markdown save, relaunch reuse, missing vendor trees, and the full-Xcode/TCC limitation.
 
-- [ ] **Step 3: Update protocol docs**
+- [x] **Step 3: Update protocol docs**
 
 Document optional run_id, agent.event, existing auth headers, and unknown-event compatibility.
 
-- [ ] **Step 4: Check and commit**
+- [x] **Step 4: Check and commit**
 
 ~~~bash
 git diff --check

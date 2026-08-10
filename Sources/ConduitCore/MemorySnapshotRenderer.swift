@@ -144,7 +144,7 @@ public struct MemorySnapshotRenderer: MemorySnapshotRendering, Sendable {
             let marker: String
             switch step.status {
             case "done": marker = "x"
-            case "skipped": marker = "-"
+            case "skipped", "blocked": marker = "-"
             default: marker = " "
             }
             let label = markdownInline(step.description, empty: "Untitled step")

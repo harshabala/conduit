@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import ConduitCore
 
 final class RuntimeManager: ObservableObject {
@@ -6,7 +7,10 @@ final class RuntimeManager: ObservableObject {
     private var client: SidecarHTTPClient
     private var process: Process?
     private var healthTask: Task<Void, Never>?
+    private var startTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
+    private var cancellables = Set<AnyCancellable>()
+    private var lifecycleGeneration = UUID()
     private var authToken: String = ""
     /// Expected process identity from spawn; health must echo matching nonce.
     private var sidecarNonce: String = ""
@@ -15,7 +19,10 @@ final class RuntimeManager: ObservableObject {
     var onComputerUseEvent: ((ComputerUseRunEvent) -> Void)?
     private var activeComputerUseRunID: String?
     private var activeComputerUsePromptHash: String?
+    private var activeComputerUseTargetBundleID: String?
+    private var activeComputerUseTargetApp: String?
     private var activeComputerUseTerminal = false
+    private var activeStreamID: UUID?
 
     /// Shared sidecar HTTP client (health, SSE chat, Super REST). Token/port set at start.
     var sidecarClient: SidecarHTTPClient { client }
@@ -28,6 +35,12 @@ final class RuntimeManager: ObservableObject {
     func attach(appModel: AppModel) {
         self.appModel = appModel
         ownedPort = appModel.runtimePort
+        appModel.$lastFocusContext
+            .receive(on: RunLoop.main)
+            .sink { [weak self] context in
+                self?.validateComputerUseContext(context)
+            }
+            .store(in: &cancellables)
         Task {
             await client.updatePort(appModel.runtimePort)
         }
@@ -35,6 +48,9 @@ final class RuntimeManager: ObservableObject {
 
     func startIfNeeded() {
         guard let appModel else { return }
+        startTask?.cancel()
+        let generation = UUID()
+        lifecycleGeneration = generation
         appModel.status = .starting
         appModel.statusDetail = "Starting sidecar…"
 
@@ -42,38 +58,76 @@ final class RuntimeManager: ObservableObject {
         authToken = UUID().uuidString + UUID().uuidString
         sidecarNonce = UUID().uuidString + UUID().uuidString
         appModel.runtimeAuthToken = authToken
-        Task {
-            await client.setAuthToken(authToken)
-            await client.updatePort(appModel.runtimePort)
-            ownedPort = appModel.runtimePort
+        startTask = Task { [weak self] in
+            guard let self else { return }
+            await self.client.setAuthToken(self.authToken)
+            await self.client.updatePort(appModel.runtimePort)
+            guard !Task.isCancelled, self.lifecycleGeneration == generation else { return }
+            self.ownedPort = appModel.runtimePort
 
             // Kill anything we previously owned
-            if let process, process.isRunning {
+            if let process = self.process, process.isRunning {
                 process.terminate()
             }
-            process = nil
+            self.process = nil
 
             do {
-                try launchSidecar(port: appModel.runtimePort, token: authToken, nonce: sidecarNonce)
-                try await waitUntilHealthy(timeout: 15)
+                try self.launchSidecar(
+                    port: appModel.runtimePort,
+                    token: self.authToken,
+                    nonce: self.sidecarNonce
+                )
+                try await self.waitUntilHealthy(timeout: 15)
+                guard !Task.isCancelled, self.lifecycleGeneration == generation else {
+                    if let process = self.process, process.isRunning { process.terminate() }
+                    return
+                }
                 await MainActor.run {
+                    guard self.lifecycleGeneration == generation else { return }
                     appModel.status = .ready
                     appModel.statusDetail = "Runtime ready"
+                    appModel.receiveActivityEvent(AgentActivityEvent(
+                        source: .system,
+                        kind: .system,
+                        phase: .completed,
+                        sessionID: appModel.sessionID,
+                        objectiveID: appModel.activeObjectiveID,
+                        summary: "Runtime ready"
+                    ))
+                    appModel.refreshDayflow(client: self.client)
                 }
-                startHealthLoop()
+                guard self.lifecycleGeneration == generation else { return }
+                self.startHealthLoop(generation: generation)
             } catch {
+                guard !Task.isCancelled, self.lifecycleGeneration == generation else { return }
                 ConduitLog.error("Sidecar start failed: \(error.localizedDescription)")
                 await MainActor.run {
+                    guard self.lifecycleGeneration == generation else { return }
                     appModel.status = .error
                     appModel.statusDetail = "Sidecar failed — see Settings"
+                    appModel.receiveActivityEvent(AgentActivityEvent(
+                        source: .system,
+                        kind: .system,
+                        phase: .failed,
+                        sessionID: appModel.sessionID,
+                        objectiveID: appModel.activeObjectiveID,
+                        summary: "Runtime unavailable"
+                    ))
                 }
             }
         }
     }
 
     func stop() {
+        lifecycleGeneration = UUID()
+        startTask?.cancel()
+        startTask = nil
         healthTask?.cancel()
+        healthTask = nil
+        activeStreamID = nil
         streamTask?.cancel()
+        streamTask = nil
+        requestComputerUseCancellation(runID: activeComputerUseRunID)
         emitActiveComputerUseIfNeeded(
             phase: .cancelled,
             summary: "Computer-use run stopped with the runtime",
@@ -91,16 +145,79 @@ final class RuntimeManager: ObservableObject {
     }
 
     func cancelStream() {
+        let wasComputerUse = activeComputerUseRunID != nil
+        if wasComputerUse {
+            cancelActiveComputerUse(reason: .userStopped, summary: "Computer-use run stopped by the user")
+        } else {
+            activeStreamID = nil
+            streamTask?.cancel()
+            streamTask = nil
+        }
+        if let appModel {
+            if !wasComputerUse {
+                appModel.receiveActivityEvent(AgentActivityEvent(
+                    source: .runtime,
+                    kind: .chat,
+                    phase: .cancelled,
+                    sessionID: appModel.sessionID,
+                    objectiveID: appModel.activeObjectiveID,
+                    summary: "Chat stopped"
+                ))
+            }
+            finishStream(on: appModel, status: .ready, detail: "Stopped", onlyIfWorking: true)
+        }
+    }
+
+    func cancelActiveComputerUse(
+        reason: ComputerUseRevocationReason,
+        summary: String
+    ) {
+        guard activeComputerUseRunID != nil else { return }
+        requestComputerUseCancellation(runID: activeComputerUseRunID)
+        activeStreamID = nil
         streamTask?.cancel()
         streamTask = nil
         emitActiveComputerUseIfNeeded(
             phase: .cancelled,
-            summary: "Computer-use run stopped by the user",
-            reason: .userStopped
+            summary: summary,
+            reason: reason
         )
         if let appModel {
             finishStream(on: appModel, status: .ready, detail: "Stopped", onlyIfWorking: true)
         }
+    }
+
+    private func requestComputerUseCancellation(runID: String?) {
+        guard let runID, !runID.isEmpty else { return }
+        Task { [client] in
+            try? await client.cancelComputerUse(runID: runID)
+        }
+    }
+
+    private func validateComputerUseContext(_ context: FocusedAppContext) {
+        guard activeComputerUseRunID != nil else { return }
+        let reason: ComputerUseRevocationReason
+        let summary: String
+        if context.isTCCDialog {
+            reason = .tccDialog
+            summary = "Computer-use run stopped while a macOS privacy dialog is focused"
+        } else if context.secureFieldActive {
+            reason = .secureField
+            summary = "Computer-use run stopped at a secure field"
+        } else if context.isExcluded {
+            reason = .excludedApp
+            summary = "Computer-use run stopped for an excluded app"
+        } else if !context.axTrusted {
+            reason = .permissionUnavailable
+            summary = "Computer-use run stopped because Accessibility is unavailable"
+        } else if let target = activeComputerUseTargetBundleID,
+                  context.bundleID != target {
+            reason = .targetChanged
+            summary = "Computer-use run stopped because the target app changed"
+        } else {
+            return
+        }
+        cancelActiveComputerUse(reason: reason, summary: summary)
     }
 
     /// Shared stream completion for cancel / success / error (W9).
@@ -157,6 +274,14 @@ final class RuntimeManager: ObservableObject {
         appModel.appendUserMessage(text)
         appModel.draft = ""
         let assistantID = appModel.beginAssistantMessage()
+        appModel.receiveActivityEvent(AgentActivityEvent(
+            source: .runtime,
+            kind: .chat,
+            phase: .waiting,
+            sessionID: appModel.sessionID,
+            objectiveID: appModel.activeObjectiveID,
+            summary: "Request accepted"
+        ))
         appModel.isStreaming = true
         appModel.status = .working
         appModel.statusDetail = usingHermes
@@ -170,11 +295,19 @@ final class RuntimeManager: ObservableObject {
         if useCU {
             activeComputerUseRunID = "cu_" + (approvedActionID ?? UUID().uuidString)
             activeComputerUsePromptHash = approvedPromptHash ?? ActionPipeline.stablePromptHash(text)
+            activeComputerUseTargetBundleID = appModel.lastFocusContext.bundleID.isEmpty
+                ? nil
+                : appModel.lastFocusContext.bundleID
+            activeComputerUseTargetApp = appModel.lastFocusContext.bundleID.isEmpty
+                ? nil
+                : appModel.lastFocusContext.appName
             activeComputerUseTerminal = false
             emitActiveComputerUse(phase: .started, summary: "Computer-use run started")
         } else {
             activeComputerUseRunID = nil
             activeComputerUsePromptHash = nil
+            activeComputerUseTargetBundleID = nil
+            activeComputerUseTargetApp = nil
             activeComputerUseTerminal = false
         }
 
@@ -222,15 +355,34 @@ final class RuntimeManager: ObservableObject {
         )
 
         streamTask?.cancel()
+        activeStreamID = nil
         streamTask = Task { [weak self] in
             guard let self else { return }
+            guard !Task.isCancelled else { return }
+            let streamID = UUID()
+            let registered = await MainActor.run { () -> Bool in
+                guard !Task.isCancelled else { return false }
+                self.activeStreamID = streamID
+                return true
+            }
+            guard registered, !Task.isCancelled else { return }
             do {
                 try await self.client.streamMessage(request: request) { event in
                     Task { @MainActor in
-                        self.handle(event: event, assistantID: assistantID)
+                        self.handle(event: event, assistantID: assistantID, streamID: streamID)
                     }
                 }
                 await MainActor.run {
+                    guard self.activeStreamID == streamID else { return }
+                    self.activeStreamID = nil
+                    appModel.receiveActivityEvent(AgentActivityEvent(
+                        source: .runtime,
+                        kind: .chat,
+                        phase: .completed,
+                        sessionID: appModel.sessionID,
+                        objectiveID: appModel.activeObjectiveID,
+                        summary: "Response complete"
+                    ))
                     self.emitActiveComputerUseIfNeeded(
                         phase: .completed,
                         summary: "Computer-use run completed"
@@ -239,6 +391,16 @@ final class RuntimeManager: ObservableObject {
                 }
             } catch is CancellationError {
                 await MainActor.run {
+                    guard self.activeStreamID == streamID else { return }
+                    self.activeStreamID = nil
+                    appModel.receiveActivityEvent(AgentActivityEvent(
+                        source: .runtime,
+                        kind: .chat,
+                        phase: .cancelled,
+                        sessionID: appModel.sessionID,
+                        objectiveID: appModel.activeObjectiveID,
+                        summary: "Chat stopped"
+                    ))
                     self.emitActiveComputerUseIfNeeded(
                         phase: .cancelled,
                         summary: "Computer-use run stopped by the user",
@@ -248,6 +410,16 @@ final class RuntimeManager: ObservableObject {
                 }
             } catch {
                 await MainActor.run {
+                    guard self.activeStreamID == streamID else { return }
+                    self.activeStreamID = nil
+                    appModel.receiveActivityEvent(AgentActivityEvent(
+                        source: .system,
+                        kind: .system,
+                        phase: .failed,
+                        sessionID: appModel.sessionID,
+                        objectiveID: appModel.activeObjectiveID,
+                        summary: "Runtime request failed"
+                    ))
                     self.emitActiveComputerUseIfNeeded(
                         phase: .failed,
                         summary: "Computer-use run failed",
@@ -263,16 +435,41 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    private func handle(event: RuntimeSSEEvent, assistantID: UUID) {
+    private func handle(event: RuntimeSSEEvent, assistantID: UUID, streamID: UUID) {
+        guard activeStreamID == streamID else { return }
         guard let appModel else { return }
         switch event {
         case .assistantDelta(let text):
+            appModel.receiveActivityEvent(AgentActivityEvent(
+                source: .runtime,
+                kind: .chat,
+                phase: .running,
+                sessionID: appModel.sessionID,
+                objectiveID: appModel.activeObjectiveID,
+                summary: "Response streaming"
+            ))
             appModel.appendAssistantDelta(id: assistantID, text: text)
         case .assistantCompleted(let text):
+            appModel.receiveActivityEvent(AgentActivityEvent(
+                source: .runtime,
+                kind: .chat,
+                phase: .completed,
+                sessionID: appModel.sessionID,
+                objectiveID: appModel.activeObjectiveID,
+                summary: "Response complete"
+            ))
             if !text.isEmpty {
                 appModel.setAssistantContent(id: assistantID, text: text)
             }
         case .runtimeError(_, let message):
+            appModel.receiveActivityEvent(AgentActivityEvent(
+                source: .system,
+                kind: .system,
+                phase: .failed,
+                sessionID: appModel.sessionID,
+                objectiveID: appModel.activeObjectiveID,
+                summary: "Runtime error"
+            ))
             emitActiveComputerUseIfNeeded(
                 phase: .failed,
                 summary: "Computer-use runtime error",
@@ -284,7 +481,7 @@ final class RuntimeManager: ObservableObject {
         case .agentEvent(let event):
             if event.runID == activeComputerUseRunID {
                 activeComputerUseTerminal = [.completed, .cancelled, .blocked, .failed].contains(event.phase)
-                onComputerUseEvent?(event)
+                onComputerUseEvent?(enrichedComputerUseEvent(event, appModel: appModel))
             }
         case .done, .unknown:
             break
@@ -300,12 +497,16 @@ final class RuntimeManager: ObservableObject {
         guard !activeComputerUseTerminal else {
             activeComputerUseRunID = nil
             activeComputerUsePromptHash = nil
+            activeComputerUseTargetBundleID = nil
+            activeComputerUseTargetApp = nil
             return
         }
         emitActiveComputerUse(phase: phase, summary: summary, reason: reason)
         activeComputerUseTerminal = true
         activeComputerUseRunID = nil
         activeComputerUsePromptHash = nil
+        activeComputerUseTargetBundleID = nil
+        activeComputerUseTargetApp = nil
     }
 
     private func emitActiveComputerUse(
@@ -314,7 +515,8 @@ final class RuntimeManager: ObservableObject {
         reason: ComputerUseRevocationReason? = nil
     ) {
         guard let runID = activeComputerUseRunID, let appModel else { return }
-        let targetApp = appModel.lastFocusContext.bundleID.isEmpty ? nil : appModel.lastFocusContext.appName
+        let targetApp = activeComputerUseTargetApp
+            ?? (appModel.lastFocusContext.bundleID.isEmpty ? nil : appModel.lastFocusContext.appName)
         onComputerUseEvent?(ComputerUseRunEvent(
             runID: runID,
             phase: phase,
@@ -325,6 +527,30 @@ final class RuntimeManager: ObservableObject {
             summary: summary,
             revocationReason: reason
         ))
+    }
+
+    private func enrichedComputerUseEvent(
+        _ event: ComputerUseRunEvent,
+        appModel: AppModel
+    ) -> ComputerUseRunEvent {
+        let previous = appModel.latestComputerUseEvent
+        let targetApp = event.targetApp
+            ?? previous?.targetApp
+            ?? (appModel.lastFocusContext.bundleID.isEmpty ? nil : appModel.lastFocusContext.appName)
+        let promptHash = event.promptHash ?? previous?.promptHash
+        guard targetApp != nil || promptHash != nil else { return event }
+        return ComputerUseRunEvent(
+            id: event.id,
+            at: event.at,
+            runID: event.runID,
+            phase: event.phase,
+            sessionID: event.sessionID,
+            objectiveID: event.objectiveID,
+            promptHash: promptHash,
+            targetApp: targetApp,
+            summary: event.summary,
+            revocationReason: event.revocationReason
+        )
     }
 
     private func launchSidecar(port: Int, token: String, nonce: String) throws {
@@ -392,23 +618,27 @@ final class RuntimeManager: ObservableObject {
         throw RuntimeClientError.unhealthy
     }
 
-    private func startHealthLoop() {
+    private func startHealthLoop(generation: UUID) {
         healthTask?.cancel()
         healthTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 guard let self, let appModel = self.appModel else { continue }
+                guard self.lifecycleGeneration == generation else { return }
                 if appModel.isStreaming { continue }
                 let ok = await self.probeHealthy()
+                guard self.lifecycleGeneration == generation else { return }
                 if !ok {
                     ConduitLog.error("Health check failed; restarting sidecar")
                     await MainActor.run {
+                        guard self.lifecycleGeneration == generation else { return }
                         self.stop()
                         self.startIfNeeded()
                     }
                     return
                 } else if appModel.status == .error {
                     await MainActor.run {
+                        guard self.lifecycleGeneration == generation else { return }
                         appModel.status = .ready
                         appModel.statusDetail = "Runtime recovered"
                     }

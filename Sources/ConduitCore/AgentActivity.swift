@@ -127,12 +127,19 @@ public enum AgentPresenceReducer {
         case (.approval, .requested), (.approval, .waiting),
              (.computerUse, .requested), (.computerUse, .waiting):
             nextState = .active
+        case (.system, .running), (.capture, .running), (.journal, .running),
+             (.capture, .paused), (.journal, .paused):
+            nextState = .active
         case (.chat, .waiting):
             nextState = .thinking
         case (.chat, .running), (.computerUse, .running):
             nextState = .responding
-        case (_, .completed), (_, .cancelled), (_, .failed):
+        case (_, .blocked):
+            nextState = .active
+        case (_, .completed), (_, .cancelled):
             nextState = .default
+        case (_, .failed):
+            nextState = .offline
         default:
             nextState = current.state
         }

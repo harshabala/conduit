@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 /// Design tokens mapped from root DESIGN.md (getdesign x.ai analysis).
 /// Product shell is dark-first monochrome: near-black canvas, white ink, pill controls.
@@ -100,6 +101,34 @@ enum ConduitTheme {
     }
 
     static let monoTracking: CGFloat = 1.2
+}
+
+/// Tracks the system reduce-motion setting so long-lived presence surfaces
+/// react when the user changes it without restarting Conduit.
+final class ConduitMotionPreferences: ObservableObject {
+    @Published private(set) var reduceMotion: Bool
+    private var observer: NSObjectProtocol?
+
+    init() {
+        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        observer = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.refresh()
+        }
+    }
+
+    deinit {
+        if let observer {
+            NSWorkspace.shared.notificationCenter.removeObserver(observer)
+        }
+    }
+
+    private func refresh() {
+        reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
 }
 
 // MARK: - Color helper

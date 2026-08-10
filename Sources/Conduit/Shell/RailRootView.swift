@@ -57,11 +57,28 @@ struct RailRootView: View {
                 case .chat:
                     ChatView(appModel: appModel, runtime: runtime)
                 case .actions:
-                    ActionsView(appModel: appModel)
+                    ActionsView(appModel: appModel, runtime: runtime)
                 case .settings:
                     SettingsView(appModel: appModel, runtime: runtime)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            AgentPresenceDock(
+                snapshot: appModel.presenceSnapshot,
+                captureLabel: appModel.journalCaptureLabel,
+                computerUseTarget: appModel.activeComputerUseTarget,
+                isStreaming: appModel.isStreaming,
+                onStop: { runtime.cancelStream() },
+                onToggleCapture: { appModel.toggleJournalCapturePause() },
+                onOpenDetails: {
+                    appModel.markRailInteraction()
+                    appModel.selectedTab = appModel.activeComputerUseTarget == nil ? .work : .actions
+                }
+            )
+        }
+        .onChange(of: appModel.selectedTab) { _, _ in
+            appModel.markRailInteraction()
         }
     }
 

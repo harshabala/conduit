@@ -1,7 +1,9 @@
 import SwiftUI
+import ConduitCore
 
 struct ActionsView: View {
     @ObservedObject var appModel: AppModel
+    @ObservedObject var runtime: RuntimeManager
 
     var body: some View {
         ScrollView {
@@ -12,6 +14,10 @@ struct ActionsView: View {
                         .foregroundStyle(ConduitTheme.fgSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let computerUse = appModel.latestComputerUseEvent {
+                    computerUseCard(computerUse)
                 }
 
                 // 1. Pending approvals (always first when present)
@@ -78,6 +84,62 @@ struct ActionsView: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
+    }
+
+    private func computerUseCard(_ event: ComputerUseRunEvent) -> some View {
+        ConduitCard {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: event.phase == .blocked ? "hand.raised.fill" : "cursorarrow.click.2")
+                        .foregroundStyle(event.phase == .blocked ? ConduitTheme.warning : ConduitTheme.ink)
+                    Text("COMPUTER USE")
+                        .font(ConduitTheme.monoCaption(10))
+                        .tracking(ConduitTheme.monoTracking)
+                        .foregroundStyle(ConduitTheme.mute)
+                    Spacer()
+                    Text(event.phase.rawValue.replacingOccurrences(of: "_", with: " ").uppercased())
+                        .font(ConduitTheme.monoCaption(9))
+                        .tracking(ConduitTheme.monoTracking)
+                        .foregroundStyle(event.phase == .blocked ? ConduitTheme.warning : ConduitTheme.body)
+                }
+                Text(event.summary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(ConduitTheme.fgSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let target = event.targetApp {
+                    labeled("Target", target)
+                }
+                if let reason = event.revocationReason {
+                    labeled("Restriction", reason.rawValue.replacingOccurrences(of: "_", with: " "))
+                }
+                if event.phase == .started {
+                    ConduitSecondaryButton(title: "Stop computer use") {
+                        runtime.cancelStream()
+                    }
+                } else if [.requested, .previewed, .approved].contains(event.phase) {
+                    ConduitSecondaryButton(
+                        title: event.phase == .approved ? "Revoke approval" : "Cancel request"
+                    ) {
+                        appModel.revokeComputerUseApproval()
+                    }
+                } else if event.revocationReason == .permissionUnavailable {
+                    ConduitSecondaryButton(title: "Open permissions") {
+                        appModel.selectedTab = .settings
+                    }
+                }
+            }
+        }
+    }
+
+    private func labeled(_ key: String, _ value: String) -> some View {
+        HStack(alignment: .top) {
+            Text(key)
+                .foregroundStyle(ConduitTheme.fgTertiary)
+                .frame(width: 72, alignment: .leading)
+            Text(value)
+                .foregroundStyle(ConduitTheme.fgSecondary)
+        }
+        .font(.system(size: 11))
     }
 
     private var quickActions: some View {

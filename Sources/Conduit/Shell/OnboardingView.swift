@@ -214,6 +214,8 @@ struct OnboardingView: View {
                 }
             }
 
+            permissionDoctorCard
+
             if appModel.status == .error {
                 ConduitSecondaryButton(title: "Restart runtime") {
                     runtime.restart()
@@ -228,6 +230,63 @@ struct OnboardingView: View {
             return "Default identity: \(appModel.selectedIdentity.displayName). Runtime: \(appModel.status.rawValue.lowercased()). Ask something when you’re ready."
         }
         return "You skipped keys for now. Runtime: \(appModel.status.rawValue.lowercased()). Add your Grok (or other) API key in Settings whenever you want to chat."
+    }
+
+    private var permissionDoctorCard: some View {
+        ConduitCard {
+            VStack(alignment: .leading, spacing: 9) {
+                Label("Permission doctor", systemImage: "checkmark.shield")
+                    .font(.system(size: 13, weight: .regular))
+                    .foregroundStyle(ConduitTheme.ink)
+                Text("Accessibility helps Conduit understand focus and resize Work Mode. Screen Recording is optional and only used after you enable local capture. Computer use always asks separately per run.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ConduitTheme.fgSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                permissionDoctorRow(
+                    title: "Accessibility",
+                    granted: appModel.accessibilityTrusted,
+                    action: appModel.requestAccessibilityPermission
+                )
+                permissionDoctorRow(
+                    title: "Screen Recording",
+                    granted: appModel.screenRecordingAuthorized,
+                    action: appModel.requestScreenRecordingPermission
+                )
+
+                ConduitSecondaryButton(title: "Refresh permission status") {
+                    appModel.refreshPermissions()
+                }
+            }
+        }
+    }
+
+    private func permissionDoctorRow(
+        title: String,
+        granted: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: granted ? "checkmark.circle.fill" : "circle")
+                .foregroundStyle(granted ? ConduitTheme.success : ConduitTheme.mute)
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(ConduitTheme.fgSecondary)
+            Spacer(minLength: 4)
+            if !granted {
+                    Button("Request " + title) {
+                        action()
+                    }
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(ConduitTheme.ink)
+                .buttonStyle(.plain)
+                .frame(minHeight: ConduitTheme.minHitTarget)
+            } else {
+                Text("Granted")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(ConduitTheme.success)
+            }
+        }
     }
 
     private var identityPicker: some View {

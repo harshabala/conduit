@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import ConduitCore
 
 /// CLT/SPM cannot expand `@State` macros; use a class panel model (same pattern as SuperView).
 final class WorkPanelModel: ObservableObject {
@@ -40,6 +41,9 @@ struct WorkView: View {
                     }
                 }
 
+                memoryCard
+                journalCard
+
                 ConduitCard {
                     DisclosureGroup("Focus context", isExpanded: $panel.showContext) {
                         contextContent
@@ -75,6 +79,219 @@ struct WorkView: View {
             .padding(ConduitTheme.space3)
         }
         .background(ConduitTheme.bg)
+    }
+
+    // MARK: Local continuity
+
+    private var memoryCard: some View {
+        ConduitCard {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Label("Memory", systemImage: "externaldrive")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(ConduitTheme.ink)
+                    Spacer()
+                    Text(appModel.memoryVaultName == nil ? "Not connected" : "Connected")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(appModel.memoryVaultName == nil ? ConduitTheme.mute : ConduitTheme.success)
+                }
+                Text("Save an explicit, local snapshot of this objective and session. Conduit never writes to the vault automatically.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ConduitTheme.fgSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "folder")
+                        .foregroundStyle(ConduitTheme.mute)
+                    Text(appModel.memoryVaultName ?? "Choose a vault in Settings")
+                        .font(.system(size: 11))
+                        .foregroundStyle(ConduitTheme.fgTertiary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                }
+
+                ConduitPrimaryButton(
+                    title: "Save current session",
+                    systemImage: "arrow.down.doc",
+                    isEnabled: appModel.memoryVaultName != nil
+                        && appModel.activeObjective != nil
+                        && appModel.activeSession != nil
+                ) {
+                    appModel.saveActiveSessionToMemory()
+                }
+
+                if let memorySaveHint {
+                    Text(memorySaveHint)
+                        .font(.system(size: 10))
+                        .foregroundStyle(ConduitTheme.fgTertiary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                if let feedback = appModel.memoryFeedback {
+                    Text(feedback)
+                        .font(.system(size: 11))
+                        .foregroundStyle(ConduitTheme.fgSecondary)
+                        .textSelection(.enabled)
+                }
+            }
+        }
+    }
+
+    private var memorySaveHint: String? {
+        if appModel.memoryVaultName == nil {
+            return "Choose a vault in Settings to enable saving."
+        }
+        if appModel.activeObjective == nil {
+            return "Create or resume an objective before saving a snapshot."
+        }
+        if appModel.activeSession == nil {
+            return "Start a session for this objective before saving a snapshot."
+        }
+        return nil
+    }
+
+    private var journalCard: some View {
+        ConduitCard {
+            VStack(alignment: .leading, spacing: 9) {
+                HStack(spacing: 8) {
+                    Label("Work Journal", systemImage: "camera.on.rectangle")
+                        .font(.system(size: 12, weight: .regular))
+                        .foregroundStyle(ConduitTheme.ink)
+                    Spacer()
+                    Text(journalStateLabel)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(journalStateColor)
+                }
+                Text("Off by default. Accessibility and focus context come first; screenshots are a local fallback. Secure and excluded apps create visible gaps.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ConduitTheme.fgSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                journalControls
+
+                if let reason = appModel.journalLastGapReason {
+                    Label(
+                        "Gap: " + reason.rawValue.replacingOccurrences(of: "_", with: " "),
+                        systemImage: "pause.circle"
+                    )
+                    .font(.system(size: 11))
+                    .foregroundStyle(ConduitTheme.warning)
+                }
+
+                if appModel.journalEvents.isEmpty {
+                    Text("No local events yet.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(ConduitTheme.fgTertiary)
+                } else {
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(Array(appModel.journalEvents.prefix(8))) { event in
+                            journalRow(event)
+                        }
+                    }
+                    .padding(.top, 2)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var journalControls: some View {
+        switch appModel.journalCaptureState {
+        case .off, .ended, .unavailable:
+            ConduitPrimaryButton(
+                title: appModel.journalCaptureState == .unavailable ? "Try local capture again" : "Enable local capture",
+                systemImage: "record.circle",
+                isEnabled: appModel.activeSession != nil
+            ) {
+                appModel.enableJournalCapture()
+            }
+        case .armed:
+            HStack(spacing: 8) {
+                ProgressView()
+                    .controlSize(.small)
+                Text("Preparing local capture…")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ConduitTheme.fgSecondary)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: ConduitTheme.minHitTarget, alignment: .leading)
+        case .capturing:
+            HStack(spacing: 8) {
+                ConduitSecondaryButton(title: "Pause") {
+                    appModel.toggleJournalCapturePause()
+                }
+                ConduitSecondaryButton(title: "End session") {
+                    appModel.endJournalCapture()
+                }
+            }
+        case .paused:
+            HStack(spacing: 8) {
+                ConduitPrimaryButton(title: "Resume", systemImage: "play.fill") {
+                    appModel.toggleJournalCapturePause()
+                }
+                ConduitSecondaryButton(title: "End session") {
+                    appModel.endJournalCapture()
+                }
+            }
+        }
+    }
+
+    private func journalRow(_ event: JournalEvent) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: event.kind == .gap ? "pause.circle" : journalIcon(event.kind))
+                .font(.system(size: 11))
+                .foregroundStyle(event.kind == .gap ? ConduitTheme.warning : ConduitTheme.mute)
+                .frame(width: 16)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(event.summary)
+                    .font(.system(size: 11))
+                    .foregroundStyle(ConduitTheme.fgSecondary)
+                    .lineLimit(2)
+                HStack(spacing: 5) {
+                    Text(event.source.rawValue.replacingOccurrences(of: "_", with: " "))
+                    if let appName = event.appName {
+                        Text("·")
+                        Text(appName)
+                            .lineLimit(1)
+                    }
+                    Text("·")
+                    Text(event.at, style: .time)
+                }
+                .font(.system(size: 10))
+                .foregroundStyle(ConduitTheme.fgTertiary)
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func journalIcon(_ kind: JournalEventKind) -> String {
+        switch kind {
+        case .focus: return "app.badge"
+        case .activity: return "waveform"
+        case .dayflow: return "clock"
+        case .screenshot: return "camera"
+        case .gap: return "pause.circle"
+        case .system: return "info.circle"
+        }
+    }
+
+    private var journalStateLabel: String {
+        switch appModel.journalCaptureState {
+        case .off: return "Off"
+        case .armed: return "Preparing"
+        case .capturing: return "Capturing"
+        case .paused: return "Paused"
+        case .ended: return "Ended"
+        case .unavailable: return "Unavailable"
+        }
+    }
+
+    private var journalStateColor: Color {
+        switch appModel.journalCaptureState {
+        case .capturing: return ConduitTheme.success
+        case .paused, .unavailable: return ConduitTheme.warning
+        default: return ConduitTheme.mute
+        }
     }
 
     // MARK: Context

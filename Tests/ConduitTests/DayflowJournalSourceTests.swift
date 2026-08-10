@@ -28,8 +28,10 @@ final class DayflowJournalSourceTests: XCTestCase {
         XCTAssertEqual(events[0].id, "dayflow_42")
         XCTAssertEqual(events[0].source, .dayflow)
         XCTAssertEqual(events[0].sessionID, "ses_test")
-        XCTAssertEqual(events[0].appName, "Editor")
-        XCTAssertTrue(events[0].summary.contains("Drafted handoff"))
+        XCTAssertNil(events[0].appName)
+        XCTAssertTrue(events[0].summary.contains("Editor"))
+        XCTAssertFalse(events[0].summary.contains("Drafted handoff"))
+        XCTAssertFalse(events[0].summary.contains("Reviewed the current build"))
     }
 
     func testUnavailableTimelineProducesGap() {

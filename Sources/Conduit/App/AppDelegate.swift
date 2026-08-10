@@ -11,6 +11,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         appModel.loadPersisted()
+        appModel.actions.onComputerUseEvent = { [weak self] event in
+            self?.appModel.receiveComputerUseEvent(event)
+        }
+        runtime.onComputerUseEvent = { [weak self] event in
+            self?.appModel.receiveComputerUseEvent(event)
+        }
+        appModel.onComputerUseBoundary = { [weak self] reason, summary in
+            self?.runtime.cancelActiveComputerUse(reason: reason, summary: summary)
+        }
         runtime.attach(appModel: appModel)
         runtime.startIfNeeded()
         focusSensor.start(interval: 1.0)
@@ -41,6 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        appModel.endJournalCapture()
         appModel.endCurrentSessionSummary()
         appModel.persistAllLocalState()
         focusSensor.stop()
