@@ -32,6 +32,19 @@ final class RuntimeSSEParserTests: XCTestCase {
             XCTFail("expected error")
         }
     }
+
+    func testAgentEventParsesTypedComputerUseLifecycle() {
+        let line = #"data: {"type":"agent.event","payload":{"run_id":"cu_1","phase":"started","session_id":"ses_1","summary":"Computer use started","target_app":"Safari"}}"#
+        let event = RuntimeSSEParser.parse(dataLine: line)
+        if case .agentEvent(let runEvent) = event {
+            XCTAssertEqual(runEvent.runID, "cu_1")
+            XCTAssertEqual(runEvent.phase, .started)
+            XCTAssertEqual(runEvent.sessionID, "ses_1")
+            XCTAssertEqual(runEvent.targetApp, "Safari")
+        } else {
+            XCTFail("expected agent event")
+        }
+    }
 }
 
 final class LogRedactorTests: XCTestCase {

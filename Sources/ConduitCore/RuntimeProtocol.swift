@@ -48,6 +48,7 @@ public struct MessageRequestDTO: Encodable, Sendable {
     public let credentials: CredentialsDTO
     public let engine: String?
     public let computerUse: Bool?
+    public let runId: String?
 
     public enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol_version"
@@ -58,6 +59,7 @@ public struct MessageRequestDTO: Encodable, Sendable {
         case credentials
         case engine
         case computerUse = "computer_use"
+        case runId = "run_id"
     }
 
     public init(
@@ -68,7 +70,8 @@ public struct MessageRequestDTO: Encodable, Sendable {
         messages: [ChatTurnDTO],
         credentials: CredentialsDTO,
         engine: String? = nil,
-        computerUse: Bool? = nil
+        computerUse: Bool? = nil,
+        runId: String? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.sessionId = sessionId
@@ -78,6 +81,7 @@ public struct MessageRequestDTO: Encodable, Sendable {
         self.credentials = credentials
         self.engine = engine
         self.computerUse = computerUse
+        self.runId = runId
     }
 }
 
@@ -115,6 +119,7 @@ public enum RuntimeSSEEvent: Sendable {
     case assistantDelta(String)
     case assistantCompleted(String)
     case runtimeError(code: String, message: String)
+    case agentEvent(ComputerUseRunEvent)
     case done
     case unknown
 }
@@ -140,6 +145,22 @@ public enum RuntimeSSEParser {
                 code: body["code"] as? String ?? "error",
                 message: body["message"] as? String ?? "Unknown error"
             )
+        case "agent.event":
+            guard let phaseRaw = body["phase"] as? String,
+                  let phase = ComputerUseRunPhase(rawValue: phaseRaw) else {
+                return .unknown
+            }
+            return .agentEvent(ComputerUseRunEvent(
+                runID: body["run_id"] as? String ?? "cu_unknown",
+                phase: phase,
+                sessionID: body["session_id"] as? String ?? "session_unknown",
+                objectiveID: body["objective_id"] as? String,
+                promptHash: body["prompt_hash"] as? String,
+                targetApp: body["target_app"] as? String,
+                summary: body["summary"] as? String ?? "Computer use update",
+                revocationReason: (body["revocation_reason"] as? String)
+                    .flatMap(ComputerUseRevocationReason.init(rawValue:))
+            ))
         case "done":
             return .done
         default:

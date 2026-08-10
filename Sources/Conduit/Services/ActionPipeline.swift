@@ -1,9 +1,12 @@
 import Foundation
+import ConduitCore
 
 /// Action propose / approve / reject / execute pipeline + computer-use consent gate.
 /// Mutates AppModel `@Published` state via explicit `model` parameter.
 final class ActionPipeline {
     let actionStore = ActionStore.shared
+    /// AppModel wires this into the shared activity/journal projection.
+    var onComputerUseEvent: ((ComputerUseRunEvent) -> Void)?
 
     /// Max characters of CU prompt preview written to action audit (detail + payload).
     private static let cuAuditPreviewLimit = 120
@@ -58,6 +61,59 @@ final class ActionPipeline {
         action.kind == .computerUseConsent
     }
 
+    private func emitComputerUseEvent(
+        on model: AppModel,
+        action: ConduitAction,
+        phase: ComputerUseRunPhase,
+        summary: String,
+        reason: ComputerUseRevocationReason? = nil
+    ) {
+        let parts = action.targetFingerprint.split(separator: "|", omittingEmptySubsequences: false)
+        let promptHash = parts.count >= 4 ? String(parts[3]) : action.payload.text.map(Self.stablePromptHash)
+        let targetApp = model.lastFocusContext.bundleID.isEmpty ? nil : model.lastFocusContext.appName
+        onComputerUseEvent?(ComputerUseRunEvent(
+            runID: "cu_" + action.id,
+            phase: phase,
+            sessionID: action.sessionID,
+            objectiveID: action.objectiveID,
+            promptHash: promptHash,
+            targetApp: targetApp,
+            summary: summary,
+            revocationReason: reason
+        ))
+    }
+
+    private func emitBlockedComputerUse(
+        on model: AppModel,
+        promptPreview: String,
+        reason: ComputerUseRevocationReason,
+        summary: String
+    ) {
+        let targetApp = model.lastFocusContext.bundleID.isEmpty ? nil : model.lastFocusContext.appName
+        onComputerUseEvent?(ComputerUseRunEvent(
+            runID: "cu_pending_" + Self.stablePromptHash(promptPreview),
+            phase: .blocked,
+            sessionID: model.sessionID,
+            objectiveID: model.activeObjectiveID,
+            promptHash: Self.stablePromptHash(promptPreview),
+            targetApp: targetApp,
+            summary: summary,
+            revocationReason: reason
+        ))
+    }
+
+    private func approvedTargetBundleID(on model: AppModel) -> String? {
+        guard let actionID = model.computerUseApprovedActionID,
+              let action = model.actionLog.first(where: { $0.id == actionID }) else { return nil }
+        let parts = action.targetFingerprint.split(separator: "|", omittingEmptySubsequences: false)
+        guard parts.count >= 5 else { return nil }
+        return String(parts[4])
+    }
+
+    private func currentTargetBundleID(on model: AppModel) -> String {
+        model.lastFocusContext.bundleID.isEmpty ? "none" : model.lastFocusContext.bundleID
+    }
+
     @discardableResult
     func proposeComputerUseApproval(
         on model: AppModel,
@@ -66,7 +122,14 @@ final class ActionPipeline {
     ) -> ConduitAction {
         let preview = Self.truncatedCUPreview(promptPreview)
         let promptHash = Self.stablePromptHash(promptPreview)
-        let fingerprint = "computer_use|\(model.sessionID)|\(originTab.rawValue)|\(promptHash)"
+        let targetBundleID = currentTargetBundleID(on: model)
+        let fingerprint = [
+            "computer_use",
+            model.sessionID,
+            originTab.rawValue,
+            promptHash,
+            targetBundleID
+        ].joined(separator: "|")
         let detail = "One run only. Agent may control UI via Accessibility. Preview: \(preview)"
 
         // Stacking: reuse existing awaiting CU row — update preview/origin only.
@@ -80,6 +143,12 @@ final class ActionPipeline {
             )
             model.actionLog[idx].targetFingerprint = fingerprint
             persist(on: model)
+            emitComputerUseEvent(
+                on: model,
+                action: model.actionLog[idx],
+                phase: .previewed,
+                summary: "Computer-use request preview updated"
+            )
             return model.actionLog[idx]
         }
 
@@ -100,6 +169,8 @@ final class ActionPipeline {
         forced.risk = .r3External
         model.actionLog.insert(forced, at: 0)
         persist(on: model)
+        emitComputerUseEvent(on: model, action: forced, phase: .requested, summary: "Computer-use approval requested")
+        emitComputerUseEvent(on: model, action: forced, phase: .previewed, summary: "Computer-use request previewed")
         return forced
     }
 
@@ -111,10 +182,57 @@ final class ActionPipeline {
         originTab: RailTab
     ) -> Bool {
         guard wantCU else { return true }
+        if model.lastFocusContext.secureFieldActive {
+            emitBlockedComputerUse(
+                on: model,
+                promptPreview: promptPreview,
+                reason: .secureField,
+                summary: "Computer use blocked while a secure field is focused"
+            )
+            clearComputerUseBind(on: model)
+            model.selectedTab = .actions
+            return false
+        }
+        if model.lastFocusContext.isExcluded {
+            emitBlockedComputerUse(
+                on: model,
+                promptPreview: promptPreview,
+                reason: .excludedApp,
+                summary: "Computer use blocked for an excluded app"
+            )
+            clearComputerUseBind(on: model)
+            model.selectedTab = .actions
+            return false
+        }
         if model.computerUseApprovedForNextRun {
+            if let approvedTarget = approvedTargetBundleID(on: model),
+               approvedTarget != currentTargetBundleID(on: model) {
+                if let actionID = model.computerUseApprovedActionID,
+                   let action = model.actionLog.first(where: { $0.id == actionID }) {
+                    emitComputerUseEvent(
+                        on: model,
+                        action: action,
+                        phase: .cancelled,
+                        summary: "Computer-use approval invalidated because the target app changed",
+                        reason: .targetChanged
+                    )
+                }
+                clearComputerUseBind(on: model)
+            }
             // Bind: if we stored a prompt hash, current draft/prompt must still match.
-            if let approvedHash = model.computerUseApprovedPromptHash,
+            if model.computerUseApprovedForNextRun,
+               let approvedHash = model.computerUseApprovedPromptHash,
                Self.stablePromptHash(promptPreview) != approvedHash {
+                if let actionID = model.computerUseApprovedActionID,
+                   let action = model.actionLog.first(where: { $0.id == actionID }) {
+                    emitComputerUseEvent(
+                        on: model,
+                        action: action,
+                        phase: .cancelled,
+                        summary: "Computer-use approval invalidated because the prompt changed",
+                        reason: .promptChanged
+                    )
+                }
                 clearComputerUseBind(on: model)
                 // Fall through — re-propose with the new preview.
             } else {
@@ -134,8 +252,33 @@ final class ActionPipeline {
         promptPreview: String
     ) -> Bool {
         guard wantCU && model.computerUseApprovedForNextRun else { return false }
+        if let approvedTarget = approvedTargetBundleID(on: model),
+           approvedTarget != currentTargetBundleID(on: model) {
+            if let actionID = model.computerUseApprovedActionID,
+               let action = model.actionLog.first(where: { $0.id == actionID }) {
+                emitComputerUseEvent(
+                    on: model,
+                    action: action,
+                    phase: .cancelled,
+                    summary: "Computer-use approval invalidated because the target app changed",
+                    reason: .targetChanged
+                )
+            }
+            clearComputerUseBind(on: model)
+            return false
+        }
         if let approvedHash = model.computerUseApprovedPromptHash,
            Self.stablePromptHash(promptPreview) != approvedHash {
+            if let actionID = model.computerUseApprovedActionID,
+               let action = model.actionLog.first(where: { $0.id == actionID }) {
+                emitComputerUseEvent(
+                    on: model,
+                    action: action,
+                    phase: .cancelled,
+                    summary: "Computer-use approval invalidated because the prompt changed",
+                    reason: .promptChanged
+                )
+            }
             clearComputerUseBind(on: model)
             return false
         }
@@ -209,6 +352,7 @@ final class ActionPipeline {
                 model.selectedTab = .chat
             }
             persist(on: model)
+            emitComputerUseEvent(on: model, action: action, phase: .approved, summary: "Computer-use run approved")
             return
         }
 
@@ -244,6 +388,15 @@ final class ActionPipeline {
             clearComputerUseBind(on: model)
         }
         persist(on: model)
+        if wasCU {
+            emitComputerUseEvent(
+                on: model,
+                action: model.actionLog[idx],
+                phase: .cancelled,
+                summary: "Computer-use run rejected",
+                reason: .userRejected
+            )
+        }
         model.actionFeedback = "Action cancelled"
     }
 

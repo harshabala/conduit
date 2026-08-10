@@ -11,6 +11,11 @@ final class RuntimeManager: ObservableObject {
     /// Expected process identity from spawn; health must echo matching nonce.
     private var sidecarNonce: String = ""
     private var ownedPort: Int = 8742
+    /// AppModel wires this into the shared activity/journal projection.
+    var onComputerUseEvent: ((ComputerUseRunEvent) -> Void)?
+    private var activeComputerUseRunID: String?
+    private var activeComputerUsePromptHash: String?
+    private var activeComputerUseTerminal = false
 
     /// Shared sidecar HTTP client (health, SSE chat, Super REST). Token/port set at start.
     var sidecarClient: SidecarHTTPClient { client }
@@ -69,6 +74,11 @@ final class RuntimeManager: ObservableObject {
     func stop() {
         healthTask?.cancel()
         streamTask?.cancel()
+        emitActiveComputerUseIfNeeded(
+            phase: .cancelled,
+            summary: "Computer-use run stopped with the runtime",
+            reason: .sessionEnded
+        )
         if let process, process.isRunning {
             process.terminate()
         }
@@ -83,6 +93,11 @@ final class RuntimeManager: ObservableObject {
     func cancelStream() {
         streamTask?.cancel()
         streamTask = nil
+        emitActiveComputerUseIfNeeded(
+            phase: .cancelled,
+            summary: "Computer-use run stopped by the user",
+            reason: .userStopped
+        )
         if let appModel {
             finishStream(on: appModel, status: .ready, detail: "Stopped", onlyIfWorking: true)
         }
@@ -149,7 +164,19 @@ final class RuntimeManager: ObservableObject {
             : "Using \(appModel.effectiveIdentity.displayName)"
 
         // Consume one-shot CU approval at successful dispatch (bind to approved prompt)
+        let approvedActionID = appModel.computerUseApprovedActionID
+        let approvedPromptHash = appModel.computerUseApprovedPromptHash
         let useCU = appModel.consumeComputerUseApprovalIfNeeded(wantCU: wantCU, promptPreview: text)
+        if useCU {
+            activeComputerUseRunID = "cu_" + (approvedActionID ?? UUID().uuidString)
+            activeComputerUsePromptHash = approvedPromptHash ?? ActionPipeline.stablePromptHash(text)
+            activeComputerUseTerminal = false
+            emitActiveComputerUse(phase: .started, summary: "Computer-use run started")
+        } else {
+            activeComputerUseRunID = nil
+            activeComputerUsePromptHash = nil
+            activeComputerUseTerminal = false
+        }
 
         var history: [ChatTurnDTO] = appModel.messages.compactMap { msg in
             switch msg.role {
@@ -190,7 +217,8 @@ final class RuntimeManager: ObservableObject {
                 geminiModel: omitKeys ? nil : appModel.geminiModel
             ),
             engine: usingHermes ? "hermes" : nil,
-            computerUse: useCU
+            computerUse: useCU,
+            runId: activeComputerUseRunID
         )
 
         streamTask?.cancel()
@@ -203,14 +231,28 @@ final class RuntimeManager: ObservableObject {
                     }
                 }
                 await MainActor.run {
+                    self.emitActiveComputerUseIfNeeded(
+                        phase: .completed,
+                        summary: "Computer-use run completed"
+                    )
                     self.finishStream(on: appModel, status: .ready, detail: "Ready", onlyIfWorking: true)
                 }
             } catch is CancellationError {
                 await MainActor.run {
+                    self.emitActiveComputerUseIfNeeded(
+                        phase: .cancelled,
+                        summary: "Computer-use run stopped by the user",
+                        reason: .userStopped
+                    )
                     self.finishStream(on: appModel, status: .ready, detail: "Stopped")
                 }
             } catch {
                 await MainActor.run {
+                    self.emitActiveComputerUseIfNeeded(
+                        phase: .failed,
+                        summary: "Computer-use run failed",
+                        reason: .runtimeFailed
+                    )
                     self.finishStream(on: appModel, status: .error, detail: error.localizedDescription)
                     if let idx = appModel.messages.firstIndex(where: { $0.id == assistantID }),
                        appModel.messages[idx].content.isEmpty {
@@ -231,12 +273,58 @@ final class RuntimeManager: ObservableObject {
                 appModel.setAssistantContent(id: assistantID, text: text)
             }
         case .runtimeError(_, let message):
+            emitActiveComputerUseIfNeeded(
+                phase: .failed,
+                summary: "Computer-use runtime error",
+                reason: .runtimeFailed
+            )
             appModel.status = .error
             appModel.statusDetail = message
             appModel.appendAssistantDelta(id: assistantID, text: "\n\n[Error] \(message)")
+        case .agentEvent(let event):
+            if event.runID == activeComputerUseRunID {
+                activeComputerUseTerminal = [.completed, .cancelled, .blocked, .failed].contains(event.phase)
+                onComputerUseEvent?(event)
+            }
         case .done, .unknown:
             break
         }
+    }
+
+    private func emitActiveComputerUseIfNeeded(
+        phase: ComputerUseRunPhase,
+        summary: String,
+        reason: ComputerUseRevocationReason? = nil
+    ) {
+        guard activeComputerUseRunID != nil else { return }
+        guard !activeComputerUseTerminal else {
+            activeComputerUseRunID = nil
+            activeComputerUsePromptHash = nil
+            return
+        }
+        emitActiveComputerUse(phase: phase, summary: summary, reason: reason)
+        activeComputerUseTerminal = true
+        activeComputerUseRunID = nil
+        activeComputerUsePromptHash = nil
+    }
+
+    private func emitActiveComputerUse(
+        phase: ComputerUseRunPhase,
+        summary: String,
+        reason: ComputerUseRevocationReason? = nil
+    ) {
+        guard let runID = activeComputerUseRunID, let appModel else { return }
+        let targetApp = appModel.lastFocusContext.bundleID.isEmpty ? nil : appModel.lastFocusContext.appName
+        onComputerUseEvent?(ComputerUseRunEvent(
+            runID: runID,
+            phase: phase,
+            sessionID: appModel.sessionID,
+            objectiveID: appModel.activeObjectiveID,
+            promptHash: activeComputerUsePromptHash,
+            targetApp: targetApp,
+            summary: summary,
+            revocationReason: reason
+        ))
     }
 
     private func launchSidecar(port: Int, token: String, nonce: String) throws {

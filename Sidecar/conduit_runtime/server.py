@@ -78,6 +78,40 @@ def sse(event_type: str, payload: Optional[Dict[str, Any]] = None) -> bytes:
     return f"data: {json.dumps(body, ensure_ascii=False)}\n\n".encode("utf-8")
 
 
+def _safe_token(value: Any, limit: int = 120) -> str:
+    text = str(value or "")[:limit]
+    return re.sub(r"[^A-Za-z0-9_-]", "_", text)
+
+
+def emit_agent_event(
+    wfile,
+    *,
+    phase: str,
+    run_id: str,
+    session_id: str,
+    objective_id: Optional[str] = None,
+    summary: str,
+    revocation_reason: Optional[str] = None,
+) -> None:
+    """Emit only a redacted computer-use lifecycle projection.
+
+    Raw prompts, screenshots, credentials, and target window titles never cross
+    this event boundary. The native side binds approval to its own prompt hash.
+    """
+    payload: Dict[str, Any] = {
+        "phase": _safe_token(phase, 32),
+        "run_id": _safe_token(run_id),
+        "session_id": _safe_token(session_id),
+        "summary": redact(summary)[:500],
+    }
+    if objective_id:
+        payload["objective_id"] = _safe_token(objective_id)
+    if revocation_reason:
+        payload["revocation_reason"] = _safe_token(revocation_reason, 64)
+    wfile.write(sse("agent.event", payload))
+    wfile.flush()
+
+
 def http_json(method: str, url: str, headers: Dict[str, str], body: Optional[dict] = None, stream: bool = False):
     data = None if body is None else json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, method=method)
@@ -369,6 +403,9 @@ class Handler(BaseHTTPRequestHandler):
         creds = req.get("credentials") or {}
         engine = (req.get("engine") or "").lower()
         computer_use = bool(req.get("computer_use"))
+        run_id = req.get("run_id") or ""
+        session_id = req.get("session_id") or ""
+        objective_id = req.get("objective_id")
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -378,9 +415,28 @@ class Handler(BaseHTTPRequestHandler):
         self.close_connection = True
 
         try:
+            if computer_use and run_id:
+                emit_agent_event(
+                    self.wfile,
+                    phase="started",
+                    run_id=run_id,
+                    session_id=session_id,
+                    objective_id=objective_id,
+                    summary="Computer use run started",
+                )
             # Hermes agent path (forked harness)
             if identity == "hermes" or engine == "hermes":
                 if not hermes_chat:
+                    if computer_use and run_id:
+                        emit_agent_event(
+                            self.wfile,
+                            phase="failed",
+                            run_id=run_id,
+                            session_id=session_id,
+                            objective_id=objective_id,
+                            summary="Hermes computer-use engine unavailable",
+                            revocation_reason="permission_unavailable",
+                        )
                     self.wfile.write(sse("runtime.error", {"code": "no_hermes", "message": "Hermes engine unavailable"}))
                     self.wfile.write(sse("done"))
                 else:
@@ -389,6 +445,16 @@ class Handler(BaseHTTPRequestHandler):
                     prompt = "\n\n".join(user_bits[-6:]) if user_bits else "Hello"
                     result = hermes_chat(prompt, computer_use=computer_use)
                     text = result.get("text") or result.get("error") or "No response"
+                    if computer_use and run_id:
+                        emit_agent_event(
+                            self.wfile,
+                            phase="completed" if result.get("ok") else "failed",
+                            run_id=run_id,
+                            session_id=session_id,
+                            objective_id=objective_id,
+                            summary="Computer use run completed" if result.get("ok") else "Computer use run failed",
+                            revocation_reason=None if result.get("ok") else "permission_unavailable",
+                        )
                     # Fake stream for UI
                     emit_text_as_deltas(self.wfile, text, chunk=80)
                     if result.get("ok"):
@@ -411,6 +477,16 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             log(traceback.format_exc())
             try:
+                if computer_use and run_id:
+                    emit_agent_event(
+                        self.wfile,
+                        phase="failed",
+                        run_id=run_id,
+                        session_id=session_id,
+                        objective_id=objective_id,
+                        summary="Computer use run failed",
+                        revocation_reason="permission_unavailable",
+                    )
                 self.wfile.write(sse("runtime.error", {"code": "internal", "message": "Sidecar internal error"}))
                 self.wfile.write(sse("done"))
             except Exception:

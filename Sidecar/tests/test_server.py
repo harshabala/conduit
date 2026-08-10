@@ -8,7 +8,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "conduit_runtime"))
 
-from server import redact, stream_openai, stream_upstream_sse  # noqa: E402
+from server import emit_agent_event, redact, stream_openai, stream_upstream_sse  # noqa: E402
 
 
 class _Response:
@@ -63,6 +63,23 @@ class ServerTests(unittest.TestCase):
         self.assertIn('"assistant.delta"', body)
         self.assertIn('"assistant.completed"', body)
         self.assertIn('"done"', body)
+
+    def test_agent_event_is_redacted_and_does_not_include_prompt(self):
+        out = io.BytesIO()
+
+        emit_agent_event(
+            out,
+            phase="started",
+            run_id="cu_1",
+            session_id="ses_1",
+            summary="Started api_key=sk-secret-value-123",
+        )
+
+        body = out.getvalue().decode()
+        self.assertIn('"agent.event"', body)
+        self.assertIn('"run_id": "cu_1"', body)
+        self.assertNotIn("sk-secret-value-123", body)
+        self.assertNotIn("prompt", body.lower())
 
 
 if __name__ == "__main__":
