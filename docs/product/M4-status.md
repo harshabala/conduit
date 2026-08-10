@@ -29,6 +29,9 @@ rail experience are implemented.
 - Permission doctor in onboarding and Settings. Accessibility and Screen
   Recording are independently checked and requested; computer use remains a
   separate per-run approval capability.
+- Work Journal exposes a bounded session inspector and lets the user reveal a
+  saved local frame in Finder without routing the frame through runtime or
+  model APIs.
 
 ## User journey
 
@@ -50,8 +53,6 @@ rail experience are implemented.
   excluded apps, target changes, and privacy dialogs.
 - Verify computer-use driver availability and all stop/revocation paths with a
   real Hermes/CUA installation.
-- Add a UI affordance to inspect a complete journal session and open saved
-  frame files locally without exposing them to the model.
 - Run `swift test` under full Xcode; the current Command Line Tools setup cannot
   resolve XCTest.
 

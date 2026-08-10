@@ -2,6 +2,7 @@ import Foundation
 import Combine
 import ConduitCore
 import SwiftUI
+import AppKit
 
 enum AppStatus: String, Equatable {
     case ready = "Ready"
@@ -448,6 +449,44 @@ final class AppModel: ObservableObject {
             let events = (try? await journalStore.events(on: Date())) ?? []
             await MainActor.run {
                 self.rebuildJournalTimeline(localEvents: events)
+            }
+        }
+    }
+
+    /// Reveals a locally stored journal frame in Finder. The relative path is
+    /// validated again at the UI boundary so a malformed event can never
+    /// escape the journal root, and the frame is never sent through runtime
+    /// or model APIs.
+    func revealJournalFrame(_ event: JournalEvent) {
+        guard let relativePath = event.frameRelativePath,
+              !relativePath.isEmpty,
+              !relativePath.hasPrefix("/"),
+              !relativePath.contains(".."),
+              !relativePath.contains("\\") else {
+            actionFeedback = "This journal event has no safe local frame"
+            return
+        }
+
+        let store = journalStore
+        Task { [weak self] in
+            let rootURL = await store.rootURL.standardizedFileURL
+            let frameURL = rootURL
+                .appendingPathComponent(relativePath)
+                .standardizedFileURL
+            let rootPrefix = rootURL.path.hasSuffix("/") ? rootURL.path : rootURL.path + "/"
+            guard frameURL.path.hasPrefix(rootPrefix) else {
+                await MainActor.run { [weak self] in
+                    self?.actionFeedback = "This journal frame is outside the local journal"
+                }
+                return
+            }
+
+            await MainActor.run { [weak self] in
+                guard FileManager.default.fileExists(atPath: frameURL.path) else {
+                    self?.actionFeedback = "That local frame is no longer available"
+                    return
+                }
+                NSWorkspace.shared.activateFileViewerSelecting([frameURL])
             }
         }
     }

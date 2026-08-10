@@ -8,6 +8,7 @@ final class WorkPanelModel: ObservableObject {
     @Published var showWorkMode = false
     @Published var showCreate = false
     @Published var showRecent = false
+    @Published var showJournalDetails = false
 }
 
 struct WorkView: View {
@@ -183,12 +184,32 @@ struct WorkView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(ConduitTheme.fgTertiary)
                 } else {
-                    VStack(alignment: .leading, spacing: 7) {
-                        ForEach(Array(appModel.journalEvents.prefix(8))) { event in
-                            journalRow(event)
+                    DisclosureGroup(
+                        "Inspect session log (\(appModel.journalEvents.count) events)",
+                        isExpanded: $panel.showJournalDetails
+                    ) {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            LazyVStack(alignment: .leading, spacing: 7) {
+                                ForEach(appModel.journalEvents) { event in
+                                    journalRow(event)
+                                }
+                            }
+                            .padding(.top, 6)
                         }
+                        .frame(maxHeight: 280)
                     }
-                    .padding(.top, 2)
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(ConduitTheme.ink)
+                    .tint(ConduitTheme.ink)
+
+                    if !panel.showJournalDetails {
+                        VStack(alignment: .leading, spacing: 7) {
+                            ForEach(Array(appModel.journalEvents.prefix(8))) { event in
+                                journalRow(event)
+                            }
+                        }
+                        .padding(.top, 2)
+                    }
                 }
             }
         }
@@ -261,6 +282,20 @@ struct WorkView: View {
                 .foregroundStyle(ConduitTheme.fgTertiary)
             }
             Spacer(minLength: 0)
+            if event.frameRelativePath != nil {
+                Button {
+                    appModel.revealJournalFrame(event)
+                } label: {
+                    Image(systemName: "photo")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(ConduitTheme.ink)
+                        .frame(width: ConduitTheme.minHitTarget, height: ConduitTheme.minHitTarget)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Reveal local frame in Finder")
+                .accessibilityLabel("Reveal local frame in Finder")
+            }
         }
     }
 
