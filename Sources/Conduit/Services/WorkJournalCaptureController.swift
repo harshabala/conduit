@@ -63,7 +63,7 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
         let generation = beginLifecycle()
         state = (try? WorkJournalPolicy.transition(state, command: .resume)) ?? .capturing
         startTask = Task { [weak self] in
-            await self?.configureAndStart(generation: generation, reuseState: true)
+            await self?.configureAndStart(generation: generation)
         }
     }
 
@@ -113,14 +113,14 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
         }
     }
 
-    private func configureAndStart(generation: UInt64, reuseState: Bool = false) async {
+    private func configureAndStart(generation: UInt64) async {
         do {
             guard isCurrent(generation) else { return }
             let context = focusProvider()
             let screenRecordingAuthorized = CGPreflightScreenCaptureAccess()
             guard !context.bundleID.isEmpty else {
                 recordGap(.accessibilityUnavailable, summary: "No focused app is available", generation: generation)
-                markStartUnavailable(reuseState: reuseState)
+                markStartUnavailable()
                 return
             }
             guard isCurrent(generation) else { return }
@@ -136,7 +136,7 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
                 )
             ) {
                 recordGap(reason, summary: gapSummary(reason), generation: generation)
-                markStartUnavailable(reuseState: reuseState)
+                markStartUnavailable()
                 return
             }
 
@@ -146,7 +146,7 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
                 $0.isOnScreen && $0.windowLayer == 0 && $0.owningApplication?.bundleIdentifier == context.bundleID
             }) else {
                 recordGap(.targetChanged, summary: "Focused app window is unavailable", generation: generation)
-                markStartUnavailable(reuseState: reuseState)
+                markStartUnavailable()
                 return
             }
 
@@ -183,8 +183,10 @@ final class WorkJournalCaptureController: NSObject, ObservableObject, SCStreamOu
         }
     }
 
-    private func markStartUnavailable(reuseState: Bool) {
-        state = reuseState ? .unavailable : .armed
+    private func markStartUnavailable() {
+        // A failed start has no live stream to resume. Keep the UI truthful
+        // and expose the explicit retry path for both first enable and resume.
+        state = .unavailable
     }
 
     private func stopStream(generation: UInt64? = nil) async {

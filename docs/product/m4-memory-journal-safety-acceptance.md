@@ -21,6 +21,9 @@ acceptance.
       streaming and does not create duplicate cancellation events.
 - [ ] Work Journal starts Off, requires an active session and an explicit click,
       and shows Capturing/Paused/Ended states.
+- [ ] A denied or unavailable initial capture start leaves the journal in an
+      explicit Unavailable state with a retry action; it never remains stuck in
+      Preparing without a stream.
 - [ ] Pause writes a visible gap; resume does not backfill the paused period.
 - [ ] Secure fields, excluded apps, target changes, missing Accessibility,
       missing Screen Recording, and privacy dialogs produce gaps without raw
