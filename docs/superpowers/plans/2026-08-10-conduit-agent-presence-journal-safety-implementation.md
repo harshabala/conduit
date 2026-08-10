@@ -195,6 +195,7 @@ git commit -m "feat(core): add agent activity state contract"
 
 **Files:**
 
+- Create: Sources/ConduitCore/ConduitMarkGeometry.swift
 - Create: Sources/Conduit/Platform/ConduitMarkRenderer.swift
 - Create: Sources/Conduit/Shell/AgentPresenceDock.swift
 - Create: Tests/ConduitTests/ConduitMarkGeometryTests.swift
@@ -205,15 +206,24 @@ Test that a 44-point mark has in-bounds arc/dot geometry, the dot is centered, a
 
 - [ ] **Step 2: Implement deterministic geometry and image rendering**
 
-Expose this API:
+Put the pure geometry in ConduitCore so the existing ConduitCore-only test target can exercise it. Expose this API:
 
 ~~~swift
-struct ConduitMarkGeometry: Equatable {
+public struct ConduitMarkGeometry: Equatable, Sendable {
     let arcBounds: CGRect
     let dotFrame: CGRect
     let startAngle: CGFloat
     let endAngle: CGFloat
 }
+
+public enum ConduitMarkMotionPolicy {
+    public static func animates(state: AgentPresenceState, reduceMotion: Bool) -> Bool
+}
+~~~
+
+The AppKit renderer then exposes:
+
+~~~swift
 
 enum ConduitMarkRenderer {
     static func geometry(size: CGFloat, inset: CGFloat) -> ConduitMarkGeometry
@@ -239,7 +249,7 @@ AgentPresenceDock receives AgentPresenceSnapshot, capture state, computer-use st
 ~~~bash
 swift build -c debug
 swift test --filter ConduitMarkGeometryTests
-git add Sources/Conduit/Platform/ConduitMarkRenderer.swift Sources/Conduit/Shell/AgentPresenceDock.swift Tests/ConduitTests/ConduitMarkGeometryTests.swift
+git add Sources/ConduitCore/ConduitMarkGeometry.swift Sources/Conduit/Platform/ConduitMarkRenderer.swift Sources/Conduit/Shell/AgentPresenceDock.swift Tests/ConduitTests/ConduitMarkGeometryTests.swift
 git commit -m "feat(ui): add procedural agent presence mark"
 ~~~
 
