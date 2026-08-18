@@ -54,6 +54,21 @@ final class WorkModeLifecycleTests: XCTestCase {
         XCTAssertNil(lifecycle.activeTarget)
     }
 
+    func testExitInvalidatesPendingTransitionBeforeAsyncCommit() {
+        var lifecycle = WorkModeLifecycle()
+        lifecycle.begin(conduitFrame: CGRect(x: 0, y: 0, width: 400, height: 700))
+
+        _ = lifecycle.exit()
+
+        XCTAssertFalse(lifecycle.commit(
+            target: "com.apple.Safari",
+            launchSucceeded: true,
+            resizeSucceeded: true
+        ))
+        XCTAssertFalse(lifecycle.isActive)
+        XCTAssertNil(lifecycle.activeTarget)
+    }
+
     func testExitRestoresEveryChangedTargetAfterSwitching() {
         var lifecycle = WorkModeLifecycle()
         lifecycle.begin(conduitFrame: CGRect(x: 10, y: 10, width: 400, height: 700))

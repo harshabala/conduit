@@ -12,6 +12,8 @@ final class WorkModeController: ObservableObject {
     private var lifecycle = WorkModeLifecycle()
     private var transitionID = 0
 
+    var hasPendingTransition: Bool { lifecycle.hasPendingTransition }
+
     func enter(workBundleID: String, conduitPanel: NSPanel?) {
         lastError = nil
         accessibilityRecoveryAvailable = false
@@ -56,7 +58,9 @@ final class WorkModeController: ObservableObject {
 
         NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] app, error in
             DispatchQueue.main.async {
-                guard let self, self.transitionID == currentTransition else { return }
+                guard let self,
+                      self.transitionID == currentTransition,
+                      self.lifecycle.hasPendingTransition else { return }
                 guard error == nil, let app else {
                     self.failTransition(
                         error?.localizedDescription ?? "Couldn’t launch \(workBundleID)",

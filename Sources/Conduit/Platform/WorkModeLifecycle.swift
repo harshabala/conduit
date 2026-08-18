@@ -18,10 +18,12 @@ struct WorkModeLifecycle {
     private(set) var conduitFrame: CGRect?
     private(set) var originalWindows: [String: WorkModeWindowSnapshot] = [:]
     private(set) var activeTarget: String?
+    private(set) var hasPendingTransition = false
 
     var isActive: Bool { activeTarget != nil }
 
     mutating func begin(conduitFrame: CGRect?) {
+        hasPendingTransition = true
         if self.conduitFrame == nil {
             self.conduitFrame = conduitFrame
         }
@@ -46,15 +48,18 @@ struct WorkModeLifecycle {
         launchSucceeded: Bool,
         resizeSucceeded: Bool
     ) -> Bool {
-        guard launchSucceeded && resizeSucceeded else {
+        guard hasPendingTransition, launchSucceeded && resizeSucceeded else {
+            hasPendingTransition = false
             activeTarget = nil
             return false
         }
+        hasPendingTransition = false
         activeTarget = target
         return true
     }
 
     mutating func exit() -> WorkModeRestorePlan {
+        hasPendingTransition = false
         let plan = WorkModeRestorePlan(
             conduitFrame: conduitFrame,
             windows: originalWindows.values.sorted { $0.target < $1.target }

@@ -65,7 +65,7 @@ final class RailPanelController {
     func hide() {
         // Hiding is a global Work Mode exit path; title-bar close and the
         // yellow button both route here as well.
-        if workMode.isActive {
+        if workMode.isActive || workMode.hasPendingTransition {
             workMode.exit(conduitPanel: panel)
         }
         panel?.orderOut(nil)

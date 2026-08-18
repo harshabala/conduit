@@ -8,6 +8,7 @@ enum ActionExecutorError: LocalizedError {
     case notTrusted
     case unsafeFrontApp(String)
     case axFailed(String)
+    case capturedTargetUnavailable(String)
     case blocked(String)
 
     var errorDescription: String? {
@@ -17,6 +18,7 @@ enum ActionExecutorError: LocalizedError {
         case .notTrusted: return "Accessibility permission required — open System Settings → Privacy → Accessibility"
         case .unsafeFrontApp(let n): return "Insert text only allowed in Notes or TextEdit (front: \(n))"
         case .axFailed(let m): return m
+        case .capturedTargetUnavailable(let m): return m
         case .blocked(let m): return m
         }
     }
@@ -139,6 +141,16 @@ enum ActionExecutor {
         }
         let bundle = resolvedTarget.context.bundleID
         let appName = resolvedTarget.context.appName
+        guard let runningApp = NSRunningApplication(processIdentifier: pid_t(resolvedTarget.processID)),
+              Self.isValidCapturedTarget(
+                  resolvedTarget,
+                  runningBundleID: runningApp.bundleIdentifier,
+                  isTerminated: runningApp.isTerminated
+              ) else {
+            throw ActionExecutorError.capturedTargetUnavailable(
+                "The captured target is no longer available — focus Notes or TextEdit and try again"
+            )
+        }
         guard safeInsertBundles.contains(bundle) else {
             throw ActionExecutorError.unsafeFrontApp(appName)
         }
@@ -148,7 +160,7 @@ enum ActionExecutor {
         let st = AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focused)
         guard st == .success, let focused else {
             // Fallback: paste via clipboard + Cmd+V (still only after app check)
-            return try pasteViaClipboard(text, appName: appName)
+            return try pasteViaClipboard(text, appName: appName, target: resolvedTarget)
         }
         let el = focused as! AXUIElement
         var roleRef: CFTypeRef?
@@ -160,10 +172,26 @@ enum ActionExecutor {
         if set == .success {
             return "Inserted \(text.count) characters into \(appName)"
         }
-        return try pasteViaClipboard(text, appName: appName)
+        return try pasteViaClipboard(text, appName: appName, target: resolvedTarget)
     }
 
-    private static func pasteViaClipboard(_ text: String, appName: String) throws -> String {
+    private static func pasteViaClipboard(
+        _ text: String,
+        appName: String,
+        target: FocusedAppTarget
+    ) throws -> String {
+        guard let app = NSRunningApplication(processIdentifier: pid_t(target.processID)),
+              isValidCapturedTarget(
+                  target,
+                  runningBundleID: app.bundleIdentifier,
+                  isTerminated: app.isTerminated
+              ),
+              app.activate() else {
+            throw ActionExecutorError.capturedTargetUnavailable(
+                "The captured target could not be focused — focus Notes or TextEdit and try again"
+            )
+        }
+
         let pb = NSPasteboard.general
         let previous = pb.string(forType: .string)
         pb.clearContents()
@@ -184,6 +212,20 @@ enum ActionExecutor {
             }
         }
         return "Pasted \(text.count) characters into \(appName) (clipboard bridge)"
+    }
+
+    /// Keeps a captured PID from being reused for a different process before
+    /// an action reaches the clipboard bridge.
+    static func isValidCapturedTarget(
+        _ target: FocusedAppTarget,
+        runningBundleID: String?,
+        isTerminated: Bool
+    ) -> Bool {
+        target.processID > 0
+            && target.context.processID == target.processID
+            && !target.context.bundleID.isEmpty
+            && !isTerminated
+            && runningBundleID == target.context.bundleID
     }
 
     private static func prepareMailto(_ p: ActionPayload) throws -> String {
