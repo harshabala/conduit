@@ -15,8 +15,29 @@ struct ActionExecutorPasteboardItemSnapshot: Equatable {
     }
 }
 
+struct ActionExecutorPasteboardSnapshotToken: Equatable {
+    let changeCount: Int
+    let isStable: Bool
+}
+
 struct ActionExecutorPasteboardSnapshot: Equatable {
     let items: [ActionExecutorPasteboardItemSnapshot]
+    let changeToken: ActionExecutorPasteboardSnapshotToken
+
+    init(
+        items: [ActionExecutorPasteboardItemSnapshot],
+        changeCount: Int = 0,
+        isStable: Bool = true
+    ) {
+        self.items = items
+        self.changeToken = ActionExecutorPasteboardSnapshotToken(
+            changeCount: changeCount,
+            isStable: isStable
+        )
+    }
+
+    var changeCount: Int { changeToken.changeCount }
+    var isStable: Bool { changeToken.isStable }
 
     var isRestorable: Bool {
         items.allSatisfy(\.isRestorable)
@@ -38,7 +59,10 @@ enum ActionExecutorClipboardRestoreResult: Equatable {
 protocol ActionExecutorClipboard {
     func snapshot() -> ActionExecutorPasteboardSnapshot
     @discardableResult
-    func replace(with value: String?) -> ActionExecutorClipboardMutationResult
+    func replace(
+        with value: String?,
+        expectedChangeCount: Int
+    ) -> ActionExecutorClipboardMutationResult
     @discardableResult
     func restore(
         _ snapshot: ActionExecutorPasteboardSnapshot,
@@ -106,18 +130,43 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
     }
 
     func snapshot() -> ActionExecutorPasteboardSnapshot {
-        ActionExecutorPasteboardSnapshot(items: pasteboard.actionExecutorItems())
+        let beforeChangeCount = pasteboard.changeCount
+        let items = pasteboard.actionExecutorItems()
+        let afterChangeCount = pasteboard.changeCount
+        return ActionExecutorPasteboardSnapshot(
+            items: items,
+            changeCount: beforeChangeCount,
+            isStable: beforeChangeCount == afterChangeCount
+        )
     }
 
     @discardableResult
-    func replace(with value: String?) -> ActionExecutorClipboardMutationResult {
+    func replace(
+        with value: String?,
+        expectedChangeCount: Int
+    ) -> ActionExecutorClipboardMutationResult {
         let beforeChangeCount = pasteboard.changeCount
+        guard beforeChangeCount == expectedChangeCount else {
+            return ActionExecutorClipboardMutationResult(
+                succeeded: false,
+                beforeChangeCount: beforeChangeCount,
+                afterChangeCount: beforeChangeCount
+            )
+        }
+
         let afterClearChangeCount = pasteboard.clearContents()
-        guard afterClearChangeCount > beforeChangeCount else {
+        guard afterClearChangeCount == expectedChangeCount + 1 else {
             return ActionExecutorClipboardMutationResult(
                 succeeded: false,
                 beforeChangeCount: beforeChangeCount,
                 afterChangeCount: afterClearChangeCount
+            )
+        }
+        guard pasteboard.changeCount == afterClearChangeCount else {
+            return ActionExecutorClipboardMutationResult(
+                succeeded: false,
+                beforeChangeCount: beforeChangeCount,
+                afterChangeCount: pasteboard.changeCount
             )
         }
         let succeeded: Bool
@@ -126,10 +175,19 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
         } else {
             succeeded = true
         }
+        let afterChangeCount = pasteboard.changeCount
+        let expectedAfterChangeCount = expectedChangeCount + (value == nil ? 1 : 2)
+        guard succeeded, afterChangeCount == expectedAfterChangeCount else {
+            return ActionExecutorClipboardMutationResult(
+                succeeded: false,
+                beforeChangeCount: beforeChangeCount,
+                afterChangeCount: afterChangeCount
+            )
+        }
         return ActionExecutorClipboardMutationResult(
-            succeeded: succeeded,
+            succeeded: true,
             beforeChangeCount: beforeChangeCount,
-            afterChangeCount: pasteboard.changeCount
+            afterChangeCount: afterChangeCount
         )
     }
 
@@ -138,12 +196,47 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
         _ snapshot: ActionExecutorPasteboardSnapshot,
         expectedChangeCount: Int
     ) -> ActionExecutorClipboardRestoreResult {
+        // AppKit exposes no transaction covering read, clear, and write. These
+        // checks bracket each operation and fail closed if the observed count
+        // does not follow the ownership progression we expect.
+        guard snapshot.isStable else { return .failed }
         guard pasteboard.changeCount == expectedChangeCount else {
             return .clipboardChanged
         }
         guard snapshot.isRestorable else { return .failed }
-        guard pasteboard.clearContents() > expectedChangeCount else { return .failed }
-        return pasteboard.write(snapshot.items) ? .restored : .failed
+        let expectedClearChangeCount = expectedChangeCount + 1
+        let afterClearChangeCount = pasteboard.clearContents()
+        guard afterClearChangeCount == expectedClearChangeCount else {
+            return afterClearChangeCount > expectedClearChangeCount
+                ? .clipboardChanged
+                : .failed
+        }
+
+        // An empty pasteboard snapshot is a valid state. Clearing it is the
+        // complete restore; writing an empty item list is a no-op in AppKit.
+        guard !snapshot.items.isEmpty else {
+            return pasteboard.changeCount == expectedClearChangeCount
+                ? .restored
+                : .clipboardChanged
+        }
+
+        guard pasteboard.changeCount == expectedClearChangeCount else {
+            return .clipboardChanged
+        }
+        let writeSucceeded = pasteboard.write(snapshot.items)
+        let expectedWriteChangeCount = expectedClearChangeCount + 1
+        let afterWriteChangeCount = pasteboard.changeCount
+        guard writeSucceeded else {
+            return afterWriteChangeCount > expectedClearChangeCount
+                ? .clipboardChanged
+                : .failed
+        }
+        guard afterWriteChangeCount == expectedWriteChangeCount else {
+            return afterWriteChangeCount > expectedWriteChangeCount
+                ? .clipboardChanged
+                : .failed
+        }
+        return .restored
     }
 }
 
@@ -401,8 +494,20 @@ enum ActionExecutor {
         }
 
         let previous = clipboard.snapshot()
-        let replacement = clipboard.replace(with: text)
+        guard previous.isStable else {
+            throw ActionExecutorError.blocked(
+                "Couldn’t read clipboard safely; it changed during snapshot"
+            )
+        }
+        let replacement = clipboard.replace(
+            with: text,
+            expectedChangeCount: previous.changeCount
+        )
         guard replacement.succeeded else {
+            guard replacement.beforeChangeCount == previous.changeCount,
+                  replacement.afterChangeCount == previous.changeCount + 1 else {
+                throw ActionExecutorError.blocked("Couldn’t update clipboard")
+            }
             guard clipboard.restore(
                 previous,
                 expectedChangeCount: replacement.afterChangeCount
