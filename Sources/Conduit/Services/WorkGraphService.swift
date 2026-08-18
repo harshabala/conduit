@@ -3,9 +3,17 @@ import Foundation
 /// Work graph domain: objectives, plan steps, sessions, focus timeline.
 /// Mutates AppModel `@Published` state via explicit `model` parameter (thin extraction, no ObservableObject).
 final class WorkGraphService {
-    let store = ObjectiveStore.shared
-    let defaults = UserDefaults.standard
+    let store: ObjectiveStoreProtocol
+    let defaults: UserDefaults
     let activeObjectiveKey = "conduit.active_objective_id"
+
+    init(
+        store: ObjectiveStoreProtocol = ObjectiveStore.shared,
+        defaults: UserDefaults = .standard
+    ) {
+        self.store = store
+        self.defaults = defaults
+    }
 
     func load() -> (objectives: [Objective], sessions: [WorkSessionRecord], activeID: String?) {
         let objectives = store.loadObjectives()
@@ -74,6 +82,7 @@ final class WorkGraphService {
         }
         model.objectives[idx].plan.bumpRevision()
         endCurrentSessionSummary(on: model, persist: false)
+        model.activeObjectiveID = nil
         persist(on: model)
     }
 
@@ -82,6 +91,7 @@ final class WorkGraphService {
               let idx = model.objectives.firstIndex(where: { $0.id == id }) else { return }
         model.objectives[idx].status = .abandoned
         endCurrentSessionSummary(on: model, persist: false)
+        model.activeObjectiveID = nil
         persist(on: model)
     }
 

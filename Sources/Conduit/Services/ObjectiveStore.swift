@@ -1,7 +1,14 @@
 import Foundation
 
+protocol ObjectiveStoreProtocol {
+    func loadObjectives() -> [Objective]
+    func saveObjectives(_ items: [Objective])
+    func loadSessions() -> [WorkSessionRecord]
+    func saveSessions(_ items: [WorkSessionRecord])
+}
+
 /// JSON persistence for objectives and sessions under Application Support.
-final class ObjectiveStore {
+final class ObjectiveStore: ObjectiveStoreProtocol {
     static let shared = ObjectiveStore()
 
     private let objectivesFile = "objectives.json"

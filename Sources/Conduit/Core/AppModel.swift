@@ -121,8 +121,9 @@ enum IdentityID: String, CaseIterable, Identifiable, Codable {
 final class AppModel: ObservableObject {
     // MARK: - Services
 
-    let workGraph = WorkGraphService()
+    let workGraph: WorkGraphService
     let actions = ActionPipeline()
+    private let credentialsSaver: (AppModel) throws -> Void
 
     // MARK: - Published state
 
@@ -194,7 +195,11 @@ final class AppModel: ObservableObject {
         return identityConfigured(id)
     }
 
-    init() {
+    init(credentialsSaver: @escaping (AppModel) throws -> Void = { model in
+        try CredentialsStore.save(from: model)
+    }, workGraph: WorkGraphService = WorkGraphService()) {
+        self.credentialsSaver = credentialsSaver
+        self.workGraph = workGraph
         sessionID = CredentialsStore.ensureSessionID()
     }
 
@@ -269,17 +274,24 @@ final class AppModel: ObservableObject {
         CredentialsStore.setHermesComputerUse(value)
     }
 
-    func saveSettings() {
+    @discardableResult
+    func saveSettings() -> Bool {
         do {
-            try CredentialsStore.save(from: self)
+            try credentialsSaver(self)
             settingsFlash = "Settings saved"
+            return true
         } catch {
             settingsFlash = "Couldn’t save keys to Keychain"
+            return false
         }
     }
 
-    func completeOnboarding() {
-        saveSettings()
+    @discardableResult
+    func completeOnboarding() -> Bool {
+        guard saveSettings() else {
+            onboardingStep = .connect
+            return false
+        }
         if !identityConfigured(selectedIdentity) {
             if identityConfigured(.workFast) {
                 selectedIdentity = .workFast
@@ -304,6 +316,7 @@ final class AppModel: ObservableObject {
             actionFeedback = "Add a key in Settings, or create an objective"
         }
         onboardingStep = .welcome
+        return true
     }
 
     func resetOnboardingForDebug() {

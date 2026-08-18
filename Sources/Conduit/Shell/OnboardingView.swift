@@ -368,7 +368,7 @@ struct OnboardingView: View {
         if !AppModel.onboardingIdentities.contains(appModel.selectedIdentity) {
             appModel.selectedIdentity = .workFast
         }
-        appModel.saveSettings()
+        guard appModel.saveSettings() else { return }
         appModel.onboardingStep = .ready
     }
 
@@ -385,7 +385,7 @@ struct OnboardingView: View {
             } else if !AppModel.onboardingIdentities.contains(appModel.selectedIdentity) {
                 appModel.selectedIdentity = .workFast
             }
-            appModel.saveSettings()
+            guard appModel.saveSettings() else { return }
             appModel.onboardingStep = .ready
         case .ready:
             appModel.completeOnboarding()
