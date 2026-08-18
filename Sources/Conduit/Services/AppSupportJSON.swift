@@ -19,6 +19,23 @@ enum AppSupportJSON {
         }
     }
 
+    enum SaveError: Error, LocalizedError {
+        case directoryCreationFailed(directory: URL, underlying: any Error)
+        case encodingFailed(filename: String, underlying: any Error)
+        case writeFailed(filename: String, underlying: any Error)
+
+        var errorDescription: String? {
+            switch self {
+            case let .directoryCreationFailed(directory, underlying):
+                return "Couldn’t create " + directory.path + ": " + underlying.localizedDescription
+            case let .encodingFailed(filename, underlying):
+                return "Couldn’t encode " + filename + ": " + underlying.localizedDescription
+            case let .writeFailed(filename, underlying):
+                return "Couldn’t save " + filename + ": " + underlying.localizedDescription
+            }
+        }
+    }
+
     private static let fm = FileManager.default
 
     private static let encoder: JSONEncoder = {
@@ -76,13 +93,32 @@ enum AppSupportJSON {
         }
     }
 
-    static func save<T: Encodable>(_ value: T, filename: String) {
-        let directory = rootURL
-        guard (try? fm.createDirectory(at: directory, withIntermediateDirectories: true)) != nil else {
-            return
+    @discardableResult
+    static func save<T: Encodable>(
+        _ value: T,
+        filename: String,
+        rootURL: URL? = nil
+    ) -> Result<Void, SaveError> {
+        let directory = rootURL ?? self.rootURL
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            return .failure(.directoryCreationFailed(directory: directory, underlying: error))
         }
+
         let url = directory.appendingPathComponent(filename)
-        guard let data = try? encoder.encode(value) else { return }
-        try? data.write(to: url, options: .atomic)
+        let data: Data
+        do {
+            data = try encoder.encode(value)
+        } catch {
+            return .failure(.encodingFailed(filename: filename, underlying: error))
+        }
+
+        do {
+            try data.write(to: url, options: .atomic)
+            return .success(())
+        } catch {
+            return .failure(.writeFailed(filename: filename, underlying: error))
+        }
     }
 }

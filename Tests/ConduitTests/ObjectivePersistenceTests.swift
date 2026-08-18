@@ -151,6 +151,68 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertEqual(store.saveSessionsCallCount, 1)
     }
 
+    func testActionStoreTreatsMissingAuditAsEmptyButReportsMalformedAudit() throws {
+        let root = makeTemporaryDirectory()
+        let store = ActionStore(rootURL: root)
+
+        guard case let .success(actions) = store.load() else {
+            return XCTFail("A missing action audit should load as an empty default")
+        }
+        XCTAssertTrue(actions.isEmpty)
+
+        try Data("not-json".utf8)
+            .write(to: root.appendingPathComponent("action_audit.json"))
+
+        guard case let .failure(error) = store.load() else {
+            return XCTFail("Malformed action audit data should remain an error")
+        }
+        guard case .decodeFailed = error else {
+            return XCTFail("Expected a typed action-audit decode failure, got \(error)")
+        }
+    }
+
+    func testMalformedActionAuditPreservesExistingActionsAndBlocksShutdownPersistence() {
+        let recoverableAction = ConduitAction.propose(
+            kind: .copyToClipboard,
+            title: "Recoverable action",
+            detail: "Keep this row in memory",
+            payload: .text("recoverable"),
+            objectiveID: nil,
+            planStepID: nil,
+            sessionID: "session",
+            fingerprint: "recoverable"
+        )
+        let actionStore = InMemoryActionStore(
+            loadResult: .failure(.decodeFailed(underlying: TestPersistenceError.expected))
+        )
+        let model = makeModel(actionStore: actionStore)
+        model.actionLog = [recoverableAction]
+
+        model.loadPersisted()
+        model.persistAllLocalState()
+
+        XCTAssertEqual(model.actionLog, [recoverableAction])
+        XCTAssertTrue(model.actionLogPersistenceBlocked)
+        XCTAssertEqual(actionStore.saveCallCount, 0)
+        guard case .decodeFailed = model.actionLoadError else {
+            return XCTFail("Expected the malformed action-audit error in AppModel state")
+        }
+    }
+
+    func testActionAuditSaveFailureSurfacesThroughActionFeedback() throws {
+        let root = makeTemporaryDirectory()
+        let store = ActionStore(rootURL: root)
+        let model = makeModel(actionStore: store)
+
+        model.loadPersisted()
+
+        try FileManager.default.removeItem(at: root)
+        try Data("not-a-directory".utf8).write(to: root)
+        model.persistActionAudit()
+
+        XCTAssertTrue(model.actionFeedback?.localizedCaseInsensitiveContains("save") == true)
+    }
+
     func testMissingAppSupportJSONFileReturnsEmptyDefault() {
         let root = makeTemporaryDirectory()
         let result: Result<[String]?, AppSupportJSON.LoadError> =
@@ -374,14 +436,16 @@ final class ObjectivePersistenceTests: XCTestCase {
     private func makeModel(
         store: InMemoryObjectiveStore = InMemoryObjectiveStore(),
         defaults: UserDefaults? = nil,
-        keychain: KeychainStoreProtocol = InMemoryKeychainStore()
+        keychain: KeychainStoreProtocol = InMemoryKeychainStore(),
+        actionStore: ActionStoreProtocol = InMemoryActionStore()
     ) -> AppModel {
         let defaults = defaults ?? makeDefaults()
         return AppModel(
             credentialsSaver: { _ in },
             workGraph: WorkGraphService(store: store, defaults: defaults),
             credentialsDefaults: defaults,
-            credentialsKeychain: keychain
+            credentialsKeychain: keychain,
+            actionPipeline: ActionPipeline(actionStore: actionStore)
         )
     }
 
@@ -440,6 +504,27 @@ private final class InMemoryObjectiveStore: ObjectiveStoreProtocol {
         saveSessionsCallCount += 1
         sessions = items
         sessionLoadResult = nil
+    }
+}
+
+private final class InMemoryActionStore: ActionStoreProtocol {
+    private let loadResult: Result<[ConduitAction], ActionStoreError>
+    private(set) var saveCallCount = 0
+
+    init(
+        loadResult: Result<[ConduitAction], ActionStoreError> = .success([])
+    ) {
+        self.loadResult = loadResult
+    }
+
+    func load() -> Result<[ConduitAction], ActionStoreError> {
+        loadResult
+    }
+
+    @discardableResult
+    func save(_ actions: [ConduitAction]) -> Result<Void, ActionStoreError> {
+        saveCallCount += 1
+        return .success(())
     }
 }
 

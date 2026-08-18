@@ -3,13 +3,23 @@ import Foundation
 /// Action propose / approve / reject / execute pipeline + computer-use consent gate.
 /// Mutates AppModel `@Published` state via explicit `model` parameter.
 final class ActionPipeline {
-    let actionStore = ActionStore.shared
+    let actionStore: ActionStoreProtocol
+
+    init(actionStore: ActionStoreProtocol = ActionStore.shared) {
+        self.actionStore = actionStore
+    }
 
     /// Max characters of CU prompt preview written to action audit (detail + payload).
     private static let cuAuditPreviewLimit = 120
 
-    func load() -> [ConduitAction] {
-        var actions = actionStore.load()
+    func load() -> Result<[ConduitAction], ActionStoreError> {
+        var actions: [ConduitAction]
+        switch actionStore.load() {
+        case let .success(loadedActions):
+            actions = loadedActions
+        case let .failure(error):
+            return .failure(error)
+        }
         // One-shot soft migrate: legacy openApp rows with computer_use fingerprint → typed CU.
         var changed = false
         for i in actions.indices {
@@ -20,13 +30,23 @@ final class ActionPipeline {
             }
         }
         if changed {
-            actionStore.save(actions)
+            if case let .failure(error) = actionStore.save(actions) {
+                return .failure(error)
+            }
         }
-        return actions
+        return .success(actions)
     }
 
-    func persist(on model: AppModel) {
-        actionStore.save(model.actionLog)
+    @discardableResult
+    func persist(on model: AppModel) -> Bool {
+        guard !model.actionLogPersistenceBlocked else { return false }
+        switch actionStore.save(model.actionLog) {
+        case .success:
+            return true
+        case let .failure(error):
+            model.actionFeedback = "Couldn’t save action history: \(error.localizedDescription)"
+            return false
+        }
     }
 
     // MARK: - Computer-use consent
@@ -167,16 +187,18 @@ final class ActionPipeline {
             fingerprint: fp
         )
         model.actionLog.insert(action, at: 0)
-        persist(on: model)
+        let persisted = persist(on: model)
 
         if action.status == .blocked {
-            model.actionFeedback = action.errorMessage ?? "Action blocked"
+            if persisted {
+                model.actionFeedback = action.errorMessage ?? "Action blocked"
+            }
             return action
         }
 
         if action.status == .approved {
             Task { await executeAction(on: model, id: action.id) }
-        } else {
+        } else if persisted {
             model.actionFeedback = "Approval needed: \(action.title)"
         }
         return action
@@ -223,8 +245,10 @@ final class ActionPipeline {
             model.actionLog[idx].status = .cancelled
             model.actionLog[idx].errorMessage = "Target changed since proposal — re-propose the action"
             model.actionLog[idx].decidedAt = Date()
-            persist(on: model)
-            model.actionFeedback = "Approval invalidated (target changed)"
+            let persisted = persist(on: model)
+            if persisted {
+                model.actionFeedback = "Approval invalidated (target changed)"
+            }
             return
         }
         model.actionLog[idx].status = .approved
@@ -243,8 +267,10 @@ final class ActionPipeline {
         if wasCU, model.computerUseApprovedActionID == id {
             clearComputerUseBind(on: model)
         }
-        persist(on: model)
-        model.actionFeedback = "Action cancelled"
+        let persisted = persist(on: model)
+        if persisted {
+            model.actionFeedback = "Action cancelled"
+        }
     }
 
     func executeAction(on model: AppModel, id: String) async {

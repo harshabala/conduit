@@ -122,7 +122,7 @@ final class AppModel: ObservableObject {
     // MARK: - Services
 
     let workGraph: WorkGraphService
-    let actions = ActionPipeline()
+    let actions: ActionPipeline
     private let credentialsSaver: (AppModel) throws -> Void
 
     // MARK: - Published state
@@ -140,6 +140,10 @@ final class AppModel: ObservableObject {
     @Published private(set) var localStateLoadError: WorkGraphLoadError? = nil
     /// Prevents shutdown or mutation persistence from replacing recoverable local files after a partial load.
     private(set) var localStatePersistenceBlocked = false
+    /// Typed action-audit load failure retained so a damaged file is not replaced at shutdown.
+    @Published private(set) var actionLoadError: ActionStoreError? = nil
+    /// Prevents shutdown or mutation persistence from replacing a recoverable action audit.
+    private(set) var actionLogPersistenceBlocked = false
     @Published var selectedTab: RailTab = .work
     @Published var messages: [ChatMessage] = []
     @Published var draft: String = ""
@@ -208,10 +212,12 @@ final class AppModel: ObservableObject {
         credentialsSaver: ((AppModel) throws -> Void)? = nil,
         workGraph: WorkGraphService = WorkGraphService(),
         credentialsDefaults: UserDefaults = .standard,
-        credentialsKeychain: KeychainStoreProtocol = KeychainStore.shared
+        credentialsKeychain: KeychainStoreProtocol = KeychainStore.shared,
+        actionPipeline: ActionPipeline = ActionPipeline()
     ) {
         self.credentialsDefaults = credentialsDefaults
         self.credentialsKeychain = credentialsKeychain
+        self.actions = actionPipeline
         self.credentialsSaver = credentialsSaver ?? { model in
             try CredentialsStore.save(
                 from: model,
@@ -269,7 +275,17 @@ final class AppModel: ObservableObject {
         if graph.loadError != nil {
             settingsFlash = "Couldn’t load local work state"
         }
-        actionLog = actions.load()
+        switch actions.load() {
+        case let .success(loadedActions):
+            actionLog = loadedActions
+            actionLoadError = nil
+            actionLogPersistenceBlocked = false
+        case let .failure(error):
+            // Keep any in-memory rows and the on-disk audit intact for recovery.
+            actionLoadError = error
+            actionLogPersistenceBlocked = true
+            actionFeedback = "Couldn’t load action history: \(error.localizedDescription)"
+        }
 
         // Ensure chat session is linked if objective active
         if let objID = activeObjectiveID, !failedCollections.contains(.sessions) {

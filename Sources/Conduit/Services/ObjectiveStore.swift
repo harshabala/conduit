@@ -82,7 +82,7 @@ final class ObjectiveStore: ObjectiveStoreProtocol {
             return .success(value ?? [])
         case let .failure(error):
             switch error {
-            case let .directoryCreationFailed(_, directory, underlying):
+            case let .directoryCreationFailed(directory, underlying):
                 return .failure(
                     .directoryCreationFailed(
                         collection: collection,
