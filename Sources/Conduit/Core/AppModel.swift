@@ -134,6 +134,8 @@ final class AppModel: ObservableObject {
     @Published var actionFeedback: String? = nil
     /// Ephemeral UX for settings save (does not drive StatusDot).
     @Published var settingsFlash: String? = nil
+    /// Typed credential load failure retained for settings diagnostics.
+    @Published private(set) var credentialsLoadError: CredentialsStoreError? = nil
     @Published var selectedTab: RailTab = .work
     @Published var messages: [ChatMessage] = []
     @Published var draft: String = ""
@@ -185,6 +187,9 @@ final class AppModel: ObservableObject {
     /// Identities shown during first-run onboarding (no Hermes shortcut).
     static let onboardingIdentities: [IdentityID] = [.workFast, .deepWork]
 
+    private let credentialsDefaults: UserDefaults
+    private let credentialsKeychain: KeychainStoreProtocol
+
     var effectiveIdentity: IdentityID {
         useHermesEngine ? .hermes : selectedIdentity
     }
@@ -195,12 +200,23 @@ final class AppModel: ObservableObject {
         return identityConfigured(id)
     }
 
-    init(credentialsSaver: @escaping (AppModel) throws -> Void = { model in
-        try CredentialsStore.save(from: model)
-    }, workGraph: WorkGraphService = WorkGraphService()) {
-        self.credentialsSaver = credentialsSaver
+    init(
+        credentialsSaver: ((AppModel) throws -> Void)? = nil,
+        workGraph: WorkGraphService = WorkGraphService(),
+        credentialsDefaults: UserDefaults = .standard,
+        credentialsKeychain: KeychainStoreProtocol = KeychainStore.shared
+    ) {
+        self.credentialsDefaults = credentialsDefaults
+        self.credentialsKeychain = credentialsKeychain
+        self.credentialsSaver = credentialsSaver ?? { model in
+            try CredentialsStore.save(
+                from: model,
+                defaults: credentialsDefaults,
+                keychain: credentialsKeychain
+            )
+        }
         self.workGraph = workGraph
-        sessionID = CredentialsStore.ensureSessionID()
+        sessionID = CredentialsStore.ensureSessionID(defaults: credentialsDefaults)
     }
 
     var hasAnyIdentity: Bool {
@@ -227,7 +243,14 @@ final class AppModel: ObservableObject {
     // MARK: - Load / persist
 
     func loadPersisted() {
-        CredentialsStore.loadInto(self)
+        credentialsLoadError = CredentialsStore.loadInto(
+            self,
+            defaults: credentialsDefaults,
+            keychain: credentialsKeychain
+        )
+        if credentialsLoadError != nil {
+            settingsFlash = "Couldn’t load keys from Keychain"
+        }
         let graph = workGraph.load()
         objectives = graph.objectives
         sessions = graph.sessions
@@ -259,7 +282,7 @@ final class AppModel: ObservableObject {
     /// Auto-persist Hermes Chat routing (no Keychain touch).
     func setUseHermesEngine(_ value: Bool) {
         useHermesEngine = value
-        CredentialsStore.setHermesEngine(value)
+        CredentialsStore.setHermesEngine(value, defaults: credentialsDefaults)
     }
 
     /// Auto-persist computer-use-with-agent preference (no Keychain touch).
@@ -271,7 +294,7 @@ final class AppModel: ObservableObject {
             computerUseApprovedActionID = nil
             computerUseApprovedPromptHash = nil
         }
-        CredentialsStore.setHermesComputerUse(value)
+        CredentialsStore.setHermesComputerUse(value, defaults: credentialsDefaults)
     }
 
     @discardableResult
@@ -299,9 +322,9 @@ final class AppModel: ObservableObject {
                 selectedIdentity = .deepWork
             }
         }
-        CredentialsStore.setSelectedIdentity(selectedIdentity)
+        CredentialsStore.setSelectedIdentity(selectedIdentity, defaults: credentialsDefaults)
         hasCompletedOnboarding = true
-        CredentialsStore.setOnboardingCompleted(true)
+        CredentialsStore.setOnboardingCompleted(true, defaults: credentialsDefaults)
         // Prefer Chat when any identity is ready; otherwise land on Work with a next-step cue.
         let anyIdentity =
             identityConfigured(.workFast)
@@ -321,7 +344,7 @@ final class AppModel: ObservableObject {
 
     func resetOnboardingForDebug() {
         hasCompletedOnboarding = false
-        CredentialsStore.setOnboardingCompleted(false)
+        CredentialsStore.setOnboardingCompleted(false, defaults: credentialsDefaults)
         onboardingStep = .welcome
     }
 
@@ -437,7 +460,7 @@ final class AppModel: ObservableObject {
         endCurrentSessionSummary()
         let id = CredentialsStore.mintSessionID()
         sessionID = id
-        CredentialsStore.setSessionID(id)
+        CredentialsStore.setSessionID(id, defaults: credentialsDefaults)
         messages = []
         if let objID = activeObjectiveID {
             workGraph.linkSessionToObjective(on: self, objectiveID: objID)

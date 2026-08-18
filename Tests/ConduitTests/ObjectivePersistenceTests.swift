@@ -81,9 +81,10 @@ final class ObjectivePersistenceTests: XCTestCase {
 
     func testCredentialSaveFailureKeepsOnboardingIncompleteAndRetryable() {
         var shouldFail = true
+        let defaults = makeDefaults()
         let model = AppModel(credentialsSaver: { _ in
             if shouldFail { throw TestPersistenceError.expected }
-        })
+        }, credentialsDefaults: defaults)
         model.onboardingStep = .ready
 
         XCTAssertFalse(model.completeOnboarding())
@@ -99,7 +100,11 @@ final class ObjectivePersistenceTests: XCTestCase {
     func testFailedCredentialSaveRollsBackPartialKeychainBeforeFreshLoad() {
         let defaults = makeDefaults()
         let keychain = InMemoryKeychainStore(failOnSet: .gemini)
-        let model = AppModel(credentialsSaver: { _ in })
+        let model = AppModel(
+            credentialsSaver: { _ in },
+            credentialsDefaults: defaults,
+            credentialsKeychain: keychain
+        )
         model.openaiAPIKey = "openai-secret"
         model.geminiAPIKey = "gemini-secret"
 
@@ -109,7 +114,11 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertEqual(keychain.setAccounts, [.openai, .gemini])
         XCTAssertNil(keychain.value(for: .openai))
 
-        let freshModel = AppModel(credentialsSaver: { _ in })
+        let freshModel = AppModel(
+            credentialsSaver: { _ in },
+            credentialsDefaults: defaults,
+            credentialsKeychain: keychain
+        )
         CredentialsStore.loadInto(freshModel, defaults: defaults, keychain: keychain)
 
         XCTAssertFalse(freshModel.hasCompletedOnboarding)
@@ -121,7 +130,11 @@ final class ObjectivePersistenceTests: XCTestCase {
         let defaults = makeDefaults()
         let keychain = InMemoryKeychainStore()
         try? keychain.set("openai-secret", account: .openai)
-        let model = AppModel(credentialsSaver: { _ in })
+        let model = AppModel(
+            credentialsSaver: { _ in },
+            credentialsDefaults: defaults,
+            credentialsKeychain: keychain
+        )
 
         CredentialsStore.loadInto(model, defaults: defaults, keychain: keychain)
 
@@ -137,15 +150,40 @@ final class ObjectivePersistenceTests: XCTestCase {
             failOnRead: .openai
         )
         try? keychain.set("existing-openai-secret", account: .openai)
-        let model = AppModel(credentialsSaver: { _ in })
+        let model = AppModel(
+            credentialsSaver: { _ in },
+            credentialsDefaults: defaults,
+            credentialsKeychain: keychain
+        )
         model.openaiAPIKey = "replacement-openai-secret"
         model.geminiAPIKey = "gemini-secret"
 
-        XCTAssertThrowsError(
-            try CredentialsStore.save(from: model, defaults: defaults, keychain: keychain)
-        )
+        XCTAssertThrowsError(try CredentialsStore.save(from: model, defaults: defaults, keychain: keychain)) { error in
+            guard case let .keychainReadFailed(account, underlying) = error as? CredentialsStoreError else {
+                return XCTFail("Expected a typed Keychain read failure, got \(error)")
+            }
+            XCTAssertEqual(account, .openai)
+            XCTAssertTrue(underlying is CredentialStoreTestError)
+        }
         XCTAssertFalse(keychain.deleteAccounts.contains(.openai))
         XCTAssertEqual(keychain.value(for: .openai), "existing-openai-secret")
+    }
+
+    func testLoadPersistedSurfacesCredentialReadFailureInModelState() {
+        let defaults = makeDefaults()
+        let keychain = InMemoryKeychainStore(failOnRead: .openai)
+        let model = makeModel(defaults: defaults, keychain: keychain)
+        model.openaiAPIKey = "existing-openai-secret"
+
+        model.loadPersisted()
+
+        guard case let .keychainReadFailed(account, underlying) = model.credentialsLoadError else {
+            return XCTFail("Expected a typed Keychain read failure in AppModel state")
+        }
+        XCTAssertEqual(account, .openai)
+        XCTAssertTrue(underlying is CredentialStoreTestError)
+        XCTAssertTrue(model.settingsFlash?.localizedCaseInsensitiveContains("keychain") == true)
+        XCTAssertEqual(model.openaiAPIKey, "existing-openai-secret")
     }
 
     func testCredentialLoadDoesNotReplaceExistingCredentialWhenKeychainReadFails() {
@@ -172,12 +210,15 @@ final class ObjectivePersistenceTests: XCTestCase {
 
     private func makeModel(
         store: InMemoryObjectiveStore = InMemoryObjectiveStore(),
-        defaults: UserDefaults? = nil
+        defaults: UserDefaults? = nil,
+        keychain: KeychainStoreProtocol = InMemoryKeychainStore()
     ) -> AppModel {
         let defaults = defaults ?? makeDefaults()
         return AppModel(
             credentialsSaver: { _ in },
-            workGraph: WorkGraphService(store: store, defaults: defaults)
+            workGraph: WorkGraphService(store: store, defaults: defaults),
+            credentialsDefaults: defaults,
+            credentialsKeychain: keychain
         )
     }
 

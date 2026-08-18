@@ -65,8 +65,8 @@ enum CredentialsStore {
         defaults: UserDefaults = .standard,
         keychain: KeychainStoreProtocol = KeychainStore.shared
     ) throws {
-        let previousOpenAI = try keychain.read(account: .openai)
-        let previousGemini = try keychain.read(account: .gemini)
+        let previousOpenAI = try readKeychainValue(account: .openai, keychain: keychain)
+        let previousGemini = try readKeychainValue(account: .gemini, keychain: keychain)
 
         do {
             try writeKeychainValue(
@@ -104,6 +104,17 @@ enum CredentialsStore {
         defaults.set(model.runtimePort, forKey: portKey)
         defaults.set(model.useHermesEngine, forKey: hermesEngineKey)
         defaults.set(model.hermesComputerUse, forKey: hermesCUKey)
+    }
+
+    private static func readKeychainValue(
+        account: KeychainAccount,
+        keychain: KeychainStoreProtocol
+    ) throws -> String? {
+        do {
+            return try keychain.read(account: account)
+        } catch {
+            throw CredentialsStoreError.keychainReadFailed(account: account, underlying: error)
+        }
     }
 
     private static func writeKeychainValue(

@@ -2,7 +2,7 @@ import Foundation
 import ConduitCore
 import Security
 
-enum KeychainAccount: String {
+enum KeychainAccount: String, Equatable {
     case openai = "openai-api-key"
     case gemini = "gemini-api-key"
 }
@@ -16,13 +16,6 @@ protocol KeychainStoreProtocol {
     func set(_ value: String, account: KeychainAccount) throws
     func read(account: KeychainAccount) throws -> String?
     func delete(account: KeychainAccount) throws
-}
-
-extension KeychainStoreProtocol {
-    /// Compatibility wrapper for callers that cannot surface Keychain read failures.
-    func get(account: KeychainAccount) -> String? {
-        try? read(account: account)
-    }
 }
 
 /// Local Keychain wrapper. Never log values.
