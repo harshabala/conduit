@@ -136,6 +136,8 @@ final class AppModel: ObservableObject {
     @Published var settingsFlash: String? = nil
     /// Typed credential load failure retained for settings diagnostics.
     @Published private(set) var credentialsLoadError: CredentialsStoreError? = nil
+    /// Typed local-state load failure retained for settings diagnostics.
+    @Published private(set) var localStateLoadError: WorkGraphLoadError? = nil
     @Published var selectedTab: RailTab = .work
     @Published var messages: [ChatMessage] = []
     @Published var draft: String = ""
@@ -252,13 +254,22 @@ final class AppModel: ObservableObject {
             settingsFlash = "Couldn’t load keys from Keychain"
         }
         let graph = workGraph.load()
-        objectives = graph.objectives
-        sessions = graph.sessions
-        activeObjectiveID = graph.activeID
+        localStateLoadError = graph.loadError
+        let failedCollections = Set(graph.loadError?.failures.map(\.collection) ?? [])
+        if !failedCollections.contains(.objectives) {
+            objectives = graph.objectives
+            activeObjectiveID = graph.activeID
+        }
+        if !failedCollections.contains(.sessions) {
+            sessions = graph.sessions
+        }
+        if graph.loadError != nil {
+            settingsFlash = "Couldn’t load local work state"
+        }
         actionLog = actions.load()
 
         // Ensure chat session is linked if objective active
-        if let objID = activeObjectiveID {
+        if let objID = activeObjectiveID, !failedCollections.contains(.sessions) {
             workGraph.linkSessionToObjective(on: self, objectiveID: objID)
         }
     }
@@ -301,6 +312,7 @@ final class AppModel: ObservableObject {
     func saveSettings() -> Bool {
         do {
             try credentialsSaver(self)
+            credentialsLoadError = nil
             settingsFlash = "Settings saved"
             return true
         } catch {

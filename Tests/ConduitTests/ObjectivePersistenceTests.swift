@@ -79,6 +79,32 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertEqual(freshModel.objectives.first(where: { $0.id == objective.id })?.status, .abandoned)
     }
 
+    func testLoadingCompletedActiveObjectiveRepairsPersistedActiveID() {
+        let store = InMemoryObjectiveStore()
+        let defaults = makeDefaults()
+        let objective = Objective.create(title: "Already completed")
+        store.objectives = [Objective(
+            id: objective.id,
+            title: objective.title,
+            desiredOutcome: objective.desiredOutcome,
+            status: .completed,
+            createdAt: objective.createdAt,
+            lastActiveAt: objective.lastActiveAt,
+            relatedPeople: objective.relatedPeople,
+            relatedApps: objective.relatedApps,
+            constraints: objective.constraints,
+            successCondition: objective.successCondition,
+            plan: objective.plan,
+            sessionIDs: objective.sessionIDs
+        )]
+        defaults.set(objective.id, forKey: WorkGraphService().activeObjectiveKey)
+
+        let result = WorkGraphService(store: store, defaults: defaults).load()
+
+        XCTAssertNil(result.activeID)
+        XCTAssertNil(defaults.string(forKey: WorkGraphService().activeObjectiveKey))
+    }
+
     func testCredentialSaveFailureKeepsOnboardingIncompleteAndRetryable() {
         var shouldFail = true
         let defaults = makeDefaults()
@@ -186,10 +212,74 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertEqual(model.openaiAPIKey, "existing-openai-secret")
     }
 
+    func testSuccessfulCredentialSaveClearsPreviousCredentialLoadError() {
+        let defaults = makeDefaults()
+        let keychain = InMemoryKeychainStore(failOnRead: .openai)
+        let model = makeModel(defaults: defaults, keychain: keychain)
+
+        model.loadPersisted()
+        XCTAssertNotNil(model.credentialsLoadError)
+
+        keychain.failOnRead = nil
+        XCTAssertTrue(model.saveSettings())
+        XCTAssertNil(model.credentialsLoadError)
+    }
+
+    func testMalformedObjectiveLoadSurfacesErrorAndPreservesSessions() {
+        let defaults = makeDefaults()
+        let session = WorkSessionRecord.start(objectiveID: "obj_recoverable", sessionID: "ses_recoverable")
+        let store = InMemoryObjectiveStore(
+            objectiveLoadResult: .failure(
+                .decodeFailed(collection: .objectives, underlying: TestPersistenceError.expected)
+            ),
+            sessionLoadResult: .success([session])
+        )
+        let model = makeModel(store: store, defaults: defaults)
+
+        model.loadPersisted()
+
+        XCTAssertTrue(model.objectives.isEmpty)
+        XCTAssertEqual(model.sessions, [session])
+        guard let loadError = model.localStateLoadError else {
+            return XCTFail("Expected a typed local-state load failure")
+        }
+        guard case let .decodeFailed(collection, underlying) = loadError.failures.first else {
+            return XCTFail("Expected an objective decode failure, got \(loadError)")
+        }
+        XCTAssertEqual(collection, .objectives)
+        XCTAssertTrue(underlying is TestPersistenceError)
+        XCTAssertTrue(model.settingsFlash?.localizedCaseInsensitiveContains("local") == true)
+    }
+
+    func testMalformedSessionLoadSurfacesErrorAndPreservesObjectives() {
+        let defaults = makeDefaults()
+        let objective = Objective.create(title: "Recover the objective")
+        let store = InMemoryObjectiveStore(
+            objectiveLoadResult: .success([objective]),
+            sessionLoadResult: .failure(
+                .readFailed(collection: .sessions, underlying: TestPersistenceError.expected)
+            )
+        )
+        let model = makeModel(store: store, defaults: defaults)
+
+        model.loadPersisted()
+
+        XCTAssertEqual(model.objectives, [objective])
+        XCTAssertTrue(model.sessions.isEmpty)
+        guard let loadError = model.localStateLoadError else {
+            return XCTFail("Expected a typed local-state load failure")
+        }
+        guard case let .readFailed(collection, underlying) = loadError.failures.first else {
+            return XCTFail("Expected a session read failure, got \(loadError)")
+        }
+        XCTAssertEqual(collection, .sessions)
+        XCTAssertTrue(underlying is TestPersistenceError)
+    }
+
     func testCredentialLoadDoesNotReplaceExistingCredentialWhenKeychainReadFails() {
         let defaults = makeDefaults()
         let keychain = InMemoryKeychainStore(failOnRead: .openai)
-        let model = AppModel(credentialsSaver: { _ in })
+        let model = makeModel(defaults: defaults, keychain: keychain)
         model.openaiAPIKey = "existing-openai-secret"
 
         let loadError = CredentialsStore.loadInto(model, defaults: defaults, keychain: keychain)
@@ -236,17 +326,40 @@ private enum TestPersistenceError: Error {
 private final class InMemoryObjectiveStore: ObjectiveStoreProtocol {
     var objectives: [Objective] = []
     var sessions: [WorkSessionRecord] = []
+    private var objectiveLoadResult: Result<[Objective], ObjectiveStoreError>?
+    private var sessionLoadResult: Result<[WorkSessionRecord], ObjectiveStoreError>?
 
-    func loadObjectives() -> [Objective] { objectives }
-    func saveObjectives(_ items: [Objective]) { objectives = items }
-    func loadSessions() -> [WorkSessionRecord] { sessions }
-    func saveSessions(_ items: [WorkSessionRecord]) { sessions = items }
+    init(
+        objectiveLoadResult: Result<[Objective], ObjectiveStoreError>? = nil,
+        sessionLoadResult: Result<[WorkSessionRecord], ObjectiveStoreError>? = nil
+    ) {
+        self.objectiveLoadResult = objectiveLoadResult
+        self.sessionLoadResult = sessionLoadResult
+    }
+
+    func loadObjectives() -> Result<[Objective], ObjectiveStoreError> {
+        objectiveLoadResult ?? .success(objectives)
+    }
+
+    func saveObjectives(_ items: [Objective]) {
+        objectives = items
+        objectiveLoadResult = nil
+    }
+
+    func loadSessions() -> Result<[WorkSessionRecord], ObjectiveStoreError> {
+        sessionLoadResult ?? .success(sessions)
+    }
+
+    func saveSessions(_ items: [WorkSessionRecord]) {
+        sessions = items
+        sessionLoadResult = nil
+    }
 }
 
 private final class InMemoryKeychainStore: KeychainStoreProtocol {
     private var values: [String: String] = [:]
     private let failOnSet: KeychainAccount?
-    private let failOnRead: KeychainAccount?
+    var failOnRead: KeychainAccount?
     private var hasFailed = false
     private(set) var setAccounts: [KeychainAccount] = []
     private(set) var deleteAccounts: [KeychainAccount] = []

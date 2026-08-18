@@ -1,5 +1,20 @@
 import Foundation
 
+struct WorkGraphLoadError: Error, LocalizedError {
+    let failures: [ObjectiveStoreError]
+
+    var errorDescription: String? {
+        failures.map { $0.localizedDescription }.joined(separator: " ")
+    }
+}
+
+struct WorkGraphLoadResult {
+    let objectives: [Objective]
+    let sessions: [WorkSessionRecord]
+    let activeID: String?
+    let loadError: WorkGraphLoadError?
+}
+
 /// Work graph domain: objectives, plan steps, sessions, focus timeline.
 /// Mutates AppModel `@Published` state via explicit `model` parameter (thin extraction, no ObservableObject).
 final class WorkGraphService {
@@ -15,22 +30,62 @@ final class WorkGraphService {
         self.defaults = defaults
     }
 
-    func load() -> (objectives: [Objective], sessions: [WorkSessionRecord], activeID: String?) {
-        let objectives = store.loadObjectives()
-        let sessions = store.loadSessions()
-        var activeID = defaults.string(forKey: activeObjectiveKey)
-        if let id = activeID {
-            if let objective = objectives.first(where: { $0.id == id }) {
-                if objective.status == .completed || objective.status == .abandoned {
-                    activeID = nil
+    func load() -> WorkGraphLoadResult {
+        let objectiveResult = store.loadObjectives()
+        let sessionResult = store.loadSessions()
+        var failures: [ObjectiveStoreError] = []
+
+        let objectives: [Objective]
+        switch objectiveResult {
+        case let .success(value):
+            objectives = value
+        case let .failure(error):
+            objectives = []
+            failures.append(error)
+        }
+
+        let sessions: [WorkSessionRecord]
+        switch sessionResult {
+        case let .success(value):
+            sessions = value
+        case let .failure(error):
+            sessions = []
+            failures.append(error)
+        }
+
+        var activeID: String?
+        let persistedActiveID = defaults.string(forKey: activeObjectiveKey)
+        if case .failure = objectiveResult {
+            activeID = nil
+        } else {
+            activeID = persistedActiveID
+            if let id = activeID {
+                if let objective = objectives.first(where: { $0.id == id }) {
+                    if objective.status == .completed || objective.status == .abandoned {
+                        activeID = nil
+                    }
+                } else {
+                    activeID = objectives.first {
+                        $0.status != .completed && $0.status != .abandoned
+                    }?.id
                 }
-            } else {
-                activeID = objectives.first {
-                    $0.status != .completed && $0.status != .abandoned
-                }?.id
+            }
+
+            if activeID != persistedActiveID {
+                if let activeID {
+                    defaults.set(activeID, forKey: activeObjectiveKey)
+                } else {
+                    defaults.removeObject(forKey: activeObjectiveKey)
+                }
             }
         }
-        return (objectives, sessions, activeID)
+
+        return WorkGraphLoadResult(
+            objectives: objectives,
+            sessions: sessions,
+            activeID: activeID,
+            loadError: failures.isEmpty ? nil : WorkGraphLoadError(failures: failures)
+        )
     }
 
     func persist(on model: AppModel) {
