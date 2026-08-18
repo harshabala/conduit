@@ -13,18 +13,30 @@ enum ObjectiveStoreCollection: Hashable {
 }
 
 enum ObjectiveStoreError: Error, LocalizedError {
+    case directoryCreationFailed(
+        collection: ObjectiveStoreCollection,
+        directory: URL,
+        underlying: any Error
+    )
     case readFailed(collection: ObjectiveStoreCollection, underlying: any Error)
     case decodeFailed(collection: ObjectiveStoreCollection, underlying: any Error)
 
     var collection: ObjectiveStoreCollection {
         switch self {
-        case let .readFailed(collection, _), let .decodeFailed(collection, _):
+        case let .directoryCreationFailed(collection, _, _):
+            return collection
+        case let .readFailed(collection, _):
+            return collection
+        case let .decodeFailed(collection, _):
             return collection
         }
     }
 
     var errorDescription: String? {
         switch self {
+        case let .directoryCreationFailed(collection, directory, underlying):
+            return "Couldn’t create " + directory.path + " for " + collection.filename + ": "
+                + underlying.localizedDescription
         case let .readFailed(collection, underlying):
             return "Couldn’t read " + collection.filename + ": " + underlying.localizedDescription
         case let .decodeFailed(collection, underlying):
@@ -70,6 +82,14 @@ final class ObjectiveStore: ObjectiveStoreProtocol {
             return .success(value ?? [])
         case let .failure(error):
             switch error {
+            case let .directoryCreationFailed(_, directory, underlying):
+                return .failure(
+                    .directoryCreationFailed(
+                        collection: collection,
+                        directory: directory,
+                        underlying: underlying
+                    )
+                )
             case let .readFailed(_, underlying):
                 return .failure(.readFailed(collection: collection, underlying: underlying))
             case let .decodeFailed(_, underlying):

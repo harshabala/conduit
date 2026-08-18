@@ -3,11 +3,14 @@ import Foundation
 /// Shared Application Support/Conduit root + ISO8601 pretty JSON load/save.
 enum AppSupportJSON {
     enum LoadError: Error, LocalizedError {
+        case directoryCreationFailed(directory: URL, underlying: any Error)
         case readFailed(filename: String, underlying: any Error)
         case decodeFailed(filename: String, underlying: any Error)
 
         var errorDescription: String? {
             switch self {
+            case let .directoryCreationFailed(directory, underlying):
+                return "Couldn’t create " + directory.path + ": " + underlying.localizedDescription
             case let .readFailed(filename, underlying):
                 return "Couldn’t read " + filename + ": " + underlying.localizedDescription
             case let .decodeFailed(filename, underlying):
@@ -33,9 +36,7 @@ enum AppSupportJSON {
 
     static var rootURL: URL {
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let root = base.appendingPathComponent("Conduit", isDirectory: true)
-        try? fm.createDirectory(at: root, withIntermediateDirectories: true)
-        return root
+        return base.appendingPathComponent("Conduit", isDirectory: true)
     }
 
     static func load<T: Decodable>(filename: String) -> T? {
@@ -47,8 +48,18 @@ enum AppSupportJSON {
         }
     }
 
-    static func loadResult<T: Decodable>(filename: String) -> Result<T?, LoadError> {
-        let url = rootURL.appendingPathComponent(filename)
+    static func loadResult<T: Decodable>(
+        filename: String,
+        rootURL: URL? = nil
+    ) -> Result<T?, LoadError> {
+        let directory = rootURL ?? self.rootURL
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            return .failure(.directoryCreationFailed(directory: directory, underlying: error))
+        }
+
+        let url = directory.appendingPathComponent(filename)
         guard fm.fileExists(atPath: url.path) else { return .success(nil) }
 
         let data: Data
@@ -66,7 +77,11 @@ enum AppSupportJSON {
     }
 
     static func save<T: Encodable>(_ value: T, filename: String) {
-        let url = rootURL.appendingPathComponent(filename)
+        let directory = rootURL
+        guard (try? fm.createDirectory(at: directory, withIntermediateDirectories: true)) != nil else {
+            return
+        }
+        let url = directory.appendingPathComponent(filename)
         guard let data = try? encoder.encode(value) else { return }
         try? data.write(to: url, options: .atomic)
     }

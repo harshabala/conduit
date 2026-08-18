@@ -138,6 +138,8 @@ final class AppModel: ObservableObject {
     @Published private(set) var credentialsLoadError: CredentialsStoreError? = nil
     /// Typed local-state load failure retained for settings diagnostics.
     @Published private(set) var localStateLoadError: WorkGraphLoadError? = nil
+    /// Prevents shutdown or mutation persistence from replacing recoverable local files after a partial load.
+    private(set) var localStatePersistenceBlocked = false
     @Published var selectedTab: RailTab = .work
     @Published var messages: [ChatMessage] = []
     @Published var draft: String = ""
@@ -255,6 +257,7 @@ final class AppModel: ObservableObject {
         }
         let graph = workGraph.load()
         localStateLoadError = graph.loadError
+        localStatePersistenceBlocked = graph.loadError != nil
         let failedCollections = Set(graph.loadError?.failures.map(\.collection) ?? [])
         if !failedCollections.contains(.objectives) {
             objectives = graph.objectives

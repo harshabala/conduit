@@ -89,6 +89,7 @@ final class WorkGraphService {
     }
 
     func persist(on model: AppModel) {
+        guard !model.localStatePersistenceBlocked else { return }
         store.saveObjectives(model.objectives)
         store.saveSessions(model.sessions)
         // Single write site for active-objective default.

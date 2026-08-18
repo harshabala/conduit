@@ -105,6 +105,79 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertNil(defaults.string(forKey: WorkGraphService().activeObjectiveKey))
     }
 
+    func testLoadingMissingObjectiveFileRepairsStalePersistedActiveID() {
+        let store = InMemoryObjectiveStore(objectiveLoadResult: .success([]))
+        let defaults = makeDefaults()
+        defaults.set("missing-objective", forKey: WorkGraphService().activeObjectiveKey)
+
+        let result = WorkGraphService(store: store, defaults: defaults).load()
+
+        XCTAssertNil(result.activeID)
+        XCTAssertNil(defaults.string(forKey: WorkGraphService().activeObjectiveKey))
+    }
+
+    func testPartialLocalStateLoadBlocksShutdownPersistence() {
+        let session = WorkSessionRecord.start(objectiveID: "recoverable", sessionID: "session")
+        let store = InMemoryObjectiveStore(
+            objectiveLoadResult: .failure(
+                .decodeFailed(collection: .objectives, underlying: TestPersistenceError.expected)
+            ),
+            sessionLoadResult: .success([session])
+        )
+        let model = makeModel(store: store)
+        model.sessionID = "session"
+
+        model.loadPersisted()
+        model.endCurrentSessionSummary()
+        model.persistAllLocalState()
+
+        XCTAssertEqual(store.saveObjectivesCallCount, 0)
+        XCTAssertEqual(store.saveSessionsCallCount, 0)
+    }
+
+    func testValidLocalStateLoadStillPersistsOnShutdown() {
+        let objective = Objective.create(title: "Keep this objective")
+        let session = WorkSessionRecord.start(objectiveID: objective.id, sessionID: "session")
+        let store = InMemoryObjectiveStore(
+            objectiveLoadResult: .success([objective]),
+            sessionLoadResult: .success([session])
+        )
+        let model = makeModel(store: store)
+
+        model.loadPersisted()
+        model.persistObjectivesAndSessions()
+
+        XCTAssertEqual(store.saveObjectivesCallCount, 1)
+        XCTAssertEqual(store.saveSessionsCallCount, 1)
+    }
+
+    func testMissingAppSupportJSONFileReturnsEmptyDefault() {
+        let root = makeTemporaryDirectory()
+        let result: Result<[String]?, AppSupportJSON.LoadError> =
+            AppSupportJSON.loadResult(filename: "missing.json", rootURL: root)
+
+        guard case .success(nil) = result else {
+            return XCTFail("A missing file should return an empty default")
+        }
+    }
+
+    func testInaccessibleAppSupportJSONDirectoryReturnsTypedError() throws {
+        let root = makeTemporaryDirectory().appendingPathComponent("blocked")
+        try Data("not a directory".utf8).write(to: root)
+
+        let result: Result<[String]?, AppSupportJSON.LoadError> =
+            AppSupportJSON.loadResult(filename: "missing.json", rootURL: root)
+
+        guard case let .failure(error) = result else {
+            return XCTFail("An inaccessible directory should return an error")
+        }
+        guard case let .directoryCreationFailed(directory, underlying) = error else {
+            return XCTFail("Expected a typed directory creation failure, got \(error)")
+        }
+        XCTAssertEqual(directory, root)
+        XCTAssertTrue(underlying is CocoaError)
+    }
+
     func testCredentialSaveFailureKeepsOnboardingIncompleteAndRetryable() {
         var shouldFail = true
         let defaults = makeDefaults()
@@ -317,6 +390,16 @@ final class ObjectivePersistenceTests: XCTestCase {
         defaultSuiteNames.append(suiteName)
         return UserDefaults(suiteName: suiteName)!
     }
+
+    private func makeTemporaryDirectory() -> URL {
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("conduit-persistence-tests-\(UUID().uuidString)", isDirectory: true)
+        try! FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: url)
+        }
+        return url
+    }
 }
 
 private enum TestPersistenceError: Error {
@@ -326,6 +409,8 @@ private enum TestPersistenceError: Error {
 private final class InMemoryObjectiveStore: ObjectiveStoreProtocol {
     var objectives: [Objective] = []
     var sessions: [WorkSessionRecord] = []
+    private(set) var saveObjectivesCallCount = 0
+    private(set) var saveSessionsCallCount = 0
     private var objectiveLoadResult: Result<[Objective], ObjectiveStoreError>?
     private var sessionLoadResult: Result<[WorkSessionRecord], ObjectiveStoreError>?
 
@@ -342,6 +427,7 @@ private final class InMemoryObjectiveStore: ObjectiveStoreProtocol {
     }
 
     func saveObjectives(_ items: [Objective]) {
+        saveObjectivesCallCount += 1
         objectives = items
         objectiveLoadResult = nil
     }
@@ -351,6 +437,7 @@ private final class InMemoryObjectiveStore: ObjectiveStoreProtocol {
     }
 
     func saveSessions(_ items: [WorkSessionRecord]) {
+        saveSessionsCallCount += 1
         sessions = items
         sessionLoadResult = nil
     }
