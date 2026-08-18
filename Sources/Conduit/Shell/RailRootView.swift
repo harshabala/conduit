@@ -26,6 +26,9 @@ struct RailRootView: View {
                 appModel.recordFocusEvent(ctx)
             }
         }
+        .onReceive(focusSensor.$capturedTarget) { target in
+            appModel.capturedActionTarget = target
+        }
     }
 
     private var mainRail: some View {

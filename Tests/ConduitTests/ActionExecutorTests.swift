@@ -309,12 +309,14 @@ final class ActionExecutorTests: XCTestCase {
         )
         XCTAssertTrue(replacement.succeeded)
         XCTAssertEqual(replacement.beforeChangeCount, 12)
-        XCTAssertEqual(replacement.afterChangeCount, 14)
+        XCTAssertEqual(replacement.afterChangeCount, 13)
+        XCTAssertEqual(pasteboard.changeCount, 13)
         XCTAssertEqual(
             clipboard.restore(original, expectedChangeCount: replacement.afterChangeCount),
             .restored
         )
         XCTAssertEqual(pasteboard.items, original.items)
+        XCTAssertEqual(pasteboard.changeCount, 14)
     }
 
     func testSystemClipboardSnapshotMarksEnumerationRaceUnstable() {
@@ -717,7 +719,6 @@ private final class TestPasteboard: ActionExecutorPasteboard {
                 )
             ])
         ]
-        changeCount += 1
         return true
     }
 
@@ -726,9 +727,6 @@ private final class TestPasteboard: ActionExecutorPasteboard {
         events.append("write:\(items.count)")
         guard writeSucceeds else { return false }
         self.items = items
-        if !items.isEmpty {
-            changeCount += 1
-        }
         if changesDuringWrite {
             simulateUserChange(to: "user value")
         }

@@ -2,6 +2,11 @@ import AppKit
 import ApplicationServices
 import Foundation
 
+struct FocusSensorRetainedState: Equatable {
+    let context: FocusedAppContext
+    let capturedTarget: FocusedAppTarget?
+}
+
 /// Polls frontmost app + condensed Accessibility snapshot (title only; never secure values).
 @MainActor
 final class FocusSensor: ObservableObject {
@@ -48,8 +53,19 @@ final class FocusSensor: ObservableObject {
     }
 
     func setExcluded(_ bundleIDs: Set<String>) {
+        let isConduitFrontmost = NSWorkspace.shared.frontmostApplication.map {
+            Self.isConduitBundle($0.bundleIdentifier ?? "")
+        } ?? false
         exclusions = bundleIDs
         UserDefaults.standard.set(Array(bundleIDs), forKey: "conduit.excluded_bundles")
+        let retainedState = Self.retainedStateAfterExclusionChange(
+            context: context,
+            capturedTarget: capturedTarget,
+            excludedBundleIDs: exclusions,
+            isConduitFrontmost: isConduitFrontmost
+        )
+        context = retainedState.context
+        capturedTarget = retainedState.capturedTarget
         tick()
     }
 
@@ -137,6 +153,33 @@ final class FocusSensor: ObservableObject {
     static func requestTrust() {
         let opts = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(opts)
+    }
+
+    nonisolated static func retainedStateAfterExclusionChange(
+        context: FocusedAppContext,
+        capturedTarget: FocusedAppTarget?,
+        excludedBundleIDs: Set<String>,
+        isConduitFrontmost: Bool
+    ) -> FocusSensorRetainedState {
+        guard isConduitFrontmost else {
+            return FocusSensorRetainedState(
+                context: context,
+                capturedTarget: capturedTarget
+            )
+        }
+
+        let contextIsExcluded = context.isExcluded
+            || (!context.bundleID.isEmpty && excludedBundleIDs.contains(context.bundleID))
+        let targetIsExcluded = capturedTarget.map {
+            $0.context.isExcluded || excludedBundleIDs.contains($0.context.bundleID)
+        } ?? false
+        guard contextIsExcluded || targetIsExcluded else {
+            return FocusSensorRetainedState(
+                context: context,
+                capturedTarget: capturedTarget
+            )
+        }
+        return FocusSensorRetainedState(context: .empty, capturedTarget: nil)
     }
 
     private struct AXSnap {

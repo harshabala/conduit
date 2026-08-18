@@ -176,8 +176,7 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
             succeeded = true
         }
         let afterChangeCount = pasteboard.changeCount
-        let expectedAfterChangeCount = expectedChangeCount + (value == nil ? 1 : 2)
-        guard succeeded, afterChangeCount == expectedAfterChangeCount else {
+        guard succeeded, afterChangeCount == afterClearChangeCount else {
             return ActionExecutorClipboardMutationResult(
                 succeeded: false,
                 beforeChangeCount: beforeChangeCount,
@@ -224,17 +223,14 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
             return .clipboardChanged
         }
         let writeSucceeded = pasteboard.write(snapshot.items)
-        let expectedWriteChangeCount = expectedClearChangeCount + 1
         let afterWriteChangeCount = pasteboard.changeCount
         guard writeSucceeded else {
-            return afterWriteChangeCount > expectedClearChangeCount
+            return afterWriteChangeCount != expectedClearChangeCount
                 ? .clipboardChanged
                 : .failed
         }
-        guard afterWriteChangeCount == expectedWriteChangeCount else {
-            return afterWriteChangeCount > expectedWriteChangeCount
-                ? .clipboardChanged
-                : .failed
+        guard afterWriteChangeCount == expectedClearChangeCount else {
+            return .clipboardChanged
         }
         return .restored
     }
