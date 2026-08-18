@@ -1,6 +1,7 @@
 import Foundation
 
 enum CredentialsStoreError: Error {
+    case keychainReadFailed(account: KeychainAccount, underlying: any Error)
     case rollbackFailed
 }
 
@@ -17,11 +18,12 @@ enum CredentialsStore {
     static let hermesCUKey = "conduit.hermes_computer_use"
 
     /// Load settings/credentials into the AppModel façade.
+    @discardableResult
     static func loadInto(
         _ model: AppModel,
         defaults: UserDefaults = .standard,
         keychain: KeychainStoreProtocol = KeychainStore.shared
-    ) {
+    ) -> CredentialsStoreError? {
         if let raw = defaults.string(forKey: identityKey),
            let identity = IdentityID(rawValue: raw) {
             model.selectedIdentity = identity
@@ -32,8 +34,19 @@ enum CredentialsStore {
         let port = defaults.integer(forKey: portKey)
         if port > 0 { model.runtimePort = port }
 
-        model.openaiAPIKey = keychain.get(account: .openai) ?? ""
-        model.geminiAPIKey = keychain.get(account: .gemini) ?? ""
+        var keychainReadError: CredentialsStoreError?
+        do {
+            model.openaiAPIKey = try keychain.read(account: .openai) ?? ""
+        } catch {
+            keychainReadError = .keychainReadFailed(account: .openai, underlying: error)
+        }
+        do {
+            model.geminiAPIKey = try keychain.read(account: .gemini) ?? ""
+        } catch {
+            if keychainReadError == nil {
+                keychainReadError = .keychainReadFailed(account: .gemini, underlying: error)
+            }
+        }
 
         model.hasCompletedOnboarding = defaults.bool(forKey: onboardingKey)
         model.useHermesEngine = defaults.bool(forKey: hermesEngineKey)
@@ -42,6 +55,8 @@ enum CredentialsStore {
         model.computerUseApprovedForNextRun = false
         model.computerUseApprovedActionID = nil
         model.computerUseApprovedPromptHash = nil
+
+        return keychainReadError
     }
 
     /// Persist non-keychain settings + Keychain API keys from the model.

@@ -3,6 +3,16 @@ import XCTest
 @testable import Conduit
 
 final class ObjectivePersistenceTests: XCTestCase {
+    private var defaultSuiteNames: [String] = []
+
+    override func tearDown() {
+        for suiteName in defaultSuiteNames {
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+        }
+        defaultSuiteNames.removeAll()
+        super.tearDown()
+    }
+
     func testCompletingObjectiveClearsActiveIDAndAllowsNewObjective() {
         let model = makeModel()
         let objective = Objective.create(title: "Finish the review")
@@ -135,6 +145,29 @@ final class ObjectivePersistenceTests: XCTestCase {
             try CredentialsStore.save(from: model, defaults: defaults, keychain: keychain)
         )
         XCTAssertFalse(keychain.deleteAccounts.contains(.openai))
+        XCTAssertEqual(keychain.value(for: .openai), "existing-openai-secret")
+    }
+
+    func testCredentialLoadDoesNotReplaceExistingCredentialWhenKeychainReadFails() {
+        let defaults = makeDefaults()
+        let keychain = InMemoryKeychainStore(failOnRead: .openai)
+        let model = AppModel(credentialsSaver: { _ in })
+        model.openaiAPIKey = "existing-openai-secret"
+
+        let loadError = CredentialsStore.loadInto(model, defaults: defaults, keychain: keychain)
+
+        guard let loadError else {
+            XCTFail("Expected a typed Keychain read failure")
+            return
+        }
+        guard case let .keychainReadFailed(account, underlying) = loadError else {
+            XCTFail("Expected a typed Keychain read failure, got \(loadError)")
+            return
+        }
+        XCTAssertEqual(account, .openai)
+        XCTAssertTrue(underlying is CredentialStoreTestError)
+
+        XCTAssertEqual(model.openaiAPIKey, "existing-openai-secret")
     }
 
     private func makeModel(
@@ -149,7 +182,9 @@ final class ObjectivePersistenceTests: XCTestCase {
     }
 
     private func makeDefaults() -> UserDefaults {
-        UserDefaults(suiteName: "conduit-objective-tests-\(UUID().uuidString)")!
+        let suiteName = "conduit-objective-tests-\(UUID().uuidString)"
+        defaultSuiteNames.append(suiteName)
+        return UserDefaults(suiteName: suiteName)!
     }
 }
 
