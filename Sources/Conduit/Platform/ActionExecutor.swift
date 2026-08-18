@@ -3,6 +3,7 @@ import ApplicationServices
 import Foundation
 
 protocol ActionExecutorClipboard {
+    var changeCount: Int { get }
     func string() -> String?
     @discardableResult
     func replace(with value: String?) -> Bool
@@ -33,6 +34,8 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
     init(pasteboard: ActionExecutorPasteboard = NSPasteboard.general) {
         self.pasteboard = pasteboard
     }
+
+    var changeCount: Int { pasteboard.changeCount }
 
     func string() -> String? {
         pasteboard.string(forType: .string)
@@ -309,7 +312,13 @@ enum ActionExecutor {
             }
             throw ActionExecutorError.blocked("Couldn’t update clipboard")
         }
+        let expectedBridgeChangeCount = clipboard.changeCount
         guard eventPoster.postPaste() else {
+            guard clipboard.changeCount == expectedBridgeChangeCount else {
+                throw ActionExecutorError.blocked(
+                    "Couldn’t post paste event; clipboard changed before restore"
+                )
+            }
             guard clipboard.replace(with: previous) else {
                 throw ActionExecutorError.blocked(
                     "Couldn’t post paste event; couldn’t restore clipboard"
@@ -318,6 +327,10 @@ enum ActionExecutor {
             throw ActionExecutorError.blocked("Couldn’t post paste event")
         }
         scheduleRestore {
+            guard clipboard.changeCount == expectedBridgeChangeCount else {
+                NSLog("Conduit: Skipping clipboard restore because the clipboard changed after paste")
+                return false
+            }
             guard clipboard.replace(with: previous) else {
                 NSLog("Conduit: Couldn’t restore clipboard after paste")
                 return false

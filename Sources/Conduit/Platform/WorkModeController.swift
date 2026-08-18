@@ -3,6 +3,7 @@ import ApplicationServices
 import Foundation
 
 /// Tiles Conduit rail on the left and a work app on the right (single display).
+@MainActor
 final class WorkModeController: ObservableObject {
     @Published private(set) var isActive: Bool = false
     @Published private(set) var workAppBundleID: String?
@@ -10,6 +11,7 @@ final class WorkModeController: ObservableObject {
     @Published private(set) var accessibilityRecoveryAvailable = false
 
     private var lifecycle = WorkModeLifecycle()
+    private var queuedConduitPanel: NSPanel?
 
     var hasPendingTransition: Bool { lifecycle.hasPendingTransition }
     var transitionGate: WorkModeTransitionGate { lifecycle.transitionGate }
@@ -30,7 +32,12 @@ final class WorkModeController: ObservableObject {
             return
         }
 
-        guard let currentTransition = lifecycle.beginIfIdle(conduitFrame: conduitPanel?.frame) else {
+        let decision = lifecycle.beginOrQueue(
+            target: workBundleID,
+            conduitFrame: conduitPanel?.frame
+        )
+        guard case .started(let currentTransition) = decision else {
+            queuedConduitPanel = conduitPanel
             return
         }
 
@@ -56,9 +63,12 @@ final class WorkModeController: ObservableObject {
         workAppBundleID = nil
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
+        let screenFrame = screen.frame
+        let workFrame = Self.workFrame(on: screen)
+        let conduitFrame = Self.conduitFrame(on: screen)
 
         NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] app, error in
-            DispatchQueue.main.async {
+            Task { @MainActor [weak self] in
                 guard let self,
                       self.lifecycle.canCommit(currentTransition) else { return }
                 guard error == nil, let app else {
@@ -69,7 +79,6 @@ final class WorkModeController: ObservableObject {
                     return
                 }
 
-                let screenFrame = screen.frame
                 if self.lifecycle.originalWindow(for: workBundleID) == nil {
                     guard let originalFrame = Self.frameOfFrontWindow(
                         pid: app.processIdentifier,
@@ -90,7 +99,6 @@ final class WorkModeController: ObservableObject {
                     )
                 }
 
-                let workFrame = Self.workFrame(on: screen)
                 let resized = Self.setFrontWindowFrame(
                     pid: app.processIdentifier,
                     frame: workFrame,
@@ -120,11 +128,12 @@ final class WorkModeController: ObservableObject {
                 }
 
                 if let panel = conduitPanel {
-                    Self.setPanelFrame(panel, frame: Self.conduitFrame(on: screen))
+                    Self.setPanelFrame(panel, frame: conduitFrame)
                     panel.makeKeyAndOrderFront(nil)
                 }
                 self.isActive = true
                 self.workAppBundleID = workBundleID
+                self.startQueuedTransitionIfNeeded(conduitPanel: conduitPanel)
             }
         }
     }
@@ -134,6 +143,7 @@ final class WorkModeController: ObservableObject {
     }
 
     func exit(conduitPanel: NSPanel?) {
+        queuedConduitPanel = nil
         let plan = lifecycle.exit()
         let result = restore(plan)
         if let panel = conduitPanel, let frame = plan.conduitFrame {
@@ -152,6 +162,7 @@ final class WorkModeController: ObservableObject {
         conduitPanel: NSPanel?,
         needsAccessibilityRecovery: Bool = false
     ) {
+        queuedConduitPanel = nil
         let plan = lifecycle.exit()
         let result = restore(plan)
         if let panel = conduitPanel, let frame = plan.conduitFrame {
@@ -162,6 +173,13 @@ final class WorkModeController: ObservableObject {
             failureMessage: message,
             needsAccessibilityRecovery: needsAccessibilityRecovery
         )
+    }
+
+    private func startQueuedTransitionIfNeeded(conduitPanel: NSPanel?) {
+        guard let request = lifecycle.takeQueuedTransition() else { return }
+        let panel = queuedConduitPanel ?? conduitPanel
+        queuedConduitPanel = nil
+        enter(workBundleID: request.target, conduitPanel: panel)
     }
 
     private func restore(_ plan: WorkModeRestorePlan) -> WorkModeRestoreResult {

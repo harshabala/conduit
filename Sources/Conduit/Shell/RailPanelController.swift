@@ -28,6 +28,7 @@ final class ConduitRailPanel: NSPanel {
     }
 }
 
+@MainActor
 final class RailPanelController {
     private(set) var panel: NSPanel?
     private let appModel: AppModel

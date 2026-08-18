@@ -71,13 +71,46 @@ final class WorkModeLifecycleTests: XCTestCase {
         XCTAssertNil(lifecycle.activeTarget)
     }
 
-    func testSecondBeginIsRejectedWhileTransitionIsPending() {
+    func testLatestTransitionRequestReplacesEarlierRequestWhileTransitionIsPending() {
         var lifecycle = WorkModeLifecycle()
-        let first = lifecycle.beginIfIdle(conduitFrame: CGRect(x: 0, y: 0, width: 400, height: 700))
+        let first = lifecycle.beginOrQueue(
+            target: "com.apple.Safari",
+            conduitFrame: CGRect(x: 0, y: 0, width: 400, height: 700)
+        )
 
-        XCTAssertNotNil(first)
-        XCTAssertNil(lifecycle.beginIfIdle(conduitFrame: CGRect(x: 20, y: 20, width: 500, height: 800)))
-        XCTAssertEqual(lifecycle.pendingTransition, first)
+        guard case .started(let token) = first else {
+            return XCTFail("The first request should start immediately")
+        }
+        XCTAssertEqual(
+            lifecycle.beginOrQueue(
+                target: "com.apple.TextEdit",
+                conduitFrame: CGRect(x: 20, y: 20, width: 500, height: 800)
+            ),
+            .queued
+        )
+        XCTAssertEqual(
+            lifecycle.beginOrQueue(
+                target: "com.apple.Notes",
+                conduitFrame: CGRect(x: 30, y: 30, width: 600, height: 900)
+            ),
+            .queued
+        )
+        XCTAssertEqual(lifecycle.pendingTransition, token)
+        XCTAssertEqual(
+            lifecycle.takeQueuedTransition(),
+            WorkModeTransitionRequest(target: "com.apple.Notes")
+        )
+        XCTAssertNil(lifecycle.queuedTransition)
+    }
+
+    func testExitClearsQueuedTransition() {
+        var lifecycle = WorkModeLifecycle()
+        _ = lifecycle.beginOrQueue(target: "first", conduitFrame: nil)
+        _ = lifecycle.beginOrQueue(target: "second", conduitFrame: nil)
+
+        _ = lifecycle.exit()
+
+        XCTAssertNil(lifecycle.queuedTransition)
     }
 
     func testFailedRestoresRemainBookkeptForRetryAndKeepLifecycleActive() {

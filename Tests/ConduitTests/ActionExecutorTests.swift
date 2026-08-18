@@ -83,6 +83,28 @@ final class ActionExecutorTests: XCTestCase {
         XCTAssertEqual(clipboard.value, "inserted")
     }
 
+    func testClipboardFallbackSkipsDelayedRestoreAfterUserClipboardChange() throws {
+        let target = makeTarget()
+        let clipboard = TestClipboard(value: "before")
+        var restore: (() -> Bool)?
+        let eventPoster = TestPasteEventPoster { true }
+
+        _ = try ActionExecutor.performClipboardFallback(
+            text: "inserted",
+            appName: "TextEdit",
+            target: target,
+            clipboard: clipboard,
+            targetActivator: TestTargetActivator { _ in true },
+            eventPoster: eventPoster,
+            scheduleRestore: { restore = $0 }
+        )
+
+        clipboard.simulateUserChange(to: "user value")
+
+        XCTAssertFalse(restore?() ?? true)
+        XCTAssertEqual(clipboard.value, "user value")
+    }
+
     func testClipboardFallbackAbortRestoresClipboardWithoutLeavingMutation() {
         let target = makeTarget()
         let clipboard = TestClipboard(value: "before")
@@ -197,12 +219,14 @@ final class ActionExecutorTests: XCTestCase {
 
 private final class TestClipboard: ActionExecutorClipboard {
     var value: String?
+    private(set) var changeCount: Int
     var events: [String] = []
     private var replacementAttempt = 0
     private let failedReplacementAttempts: Set<Int>
 
-    init(value: String?, failedReplacementAttempts: Set<Int> = []) {
+    init(value: String?, failedReplacementAttempts: Set<Int> = [], changeCount: Int = 0) {
         self.value = value
+        self.changeCount = changeCount
         self.failedReplacementAttempts = failedReplacementAttempts
     }
 
@@ -218,8 +242,14 @@ private final class TestClipboard: ActionExecutorClipboard {
             return false
         }
         self.value = value
+        changeCount += 1
         events.append("clipboard:\(value ?? "nil")")
         return true
+    }
+
+    func simulateUserChange(to value: String?) {
+        self.value = value
+        changeCount += 1
     }
 }
 

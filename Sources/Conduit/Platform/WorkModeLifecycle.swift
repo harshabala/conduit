@@ -12,6 +12,15 @@ struct WorkModeTransitionToken: Equatable {
     fileprivate let generation: UInt64
 }
 
+struct WorkModeTransitionRequest: Equatable {
+    let target: String
+}
+
+enum WorkModeTransitionDecision: Equatable {
+    case started(WorkModeTransitionToken)
+    case queued
+}
+
 /// AppKit-independent invalidation boundary shared by Work Mode and the rail.
 final class WorkModeTransitionGate {
     private var generation: UInt64 = 0
@@ -81,6 +90,7 @@ struct WorkModeLifecycle {
     private(set) var originalWindows: [String: WorkModeWindowSnapshot] = [:]
     private(set) var activeTarget: String?
     private(set) var pendingTransition: WorkModeTransitionToken?
+    private(set) var queuedTransition: WorkModeTransitionRequest?
     let transitionGate: WorkModeTransitionGate
 
     init(transitionGate: WorkModeTransitionGate = WorkModeTransitionGate()) {
@@ -94,10 +104,20 @@ struct WorkModeLifecycle {
         pendingTransition == token && transitionGate.isCurrent(token)
     }
 
-    @discardableResult
-    mutating func beginIfIdle(conduitFrame: CGRect?) -> WorkModeTransitionToken? {
-        guard pendingTransition == nil else { return nil }
-        return begin(conduitFrame: conduitFrame)
+    mutating func beginOrQueue(
+        target: String,
+        conduitFrame: CGRect?
+    ) -> WorkModeTransitionDecision {
+        guard pendingTransition == nil else {
+            queuedTransition = WorkModeTransitionRequest(target: target)
+            return .queued
+        }
+        return .started(begin(conduitFrame: conduitFrame))
+    }
+
+    mutating func takeQueuedTransition() -> WorkModeTransitionRequest? {
+        defer { queuedTransition = nil }
+        return queuedTransition
     }
 
     @discardableResult
@@ -166,6 +186,7 @@ struct WorkModeLifecycle {
             activeTarget: activeTarget
         )
         pendingTransition = nil
+        queuedTransition = nil
         conduitFrame = nil
         originalWindows.removeAll()
         activeTarget = nil
