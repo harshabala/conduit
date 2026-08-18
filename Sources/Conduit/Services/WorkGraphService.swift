@@ -19,8 +19,16 @@ final class WorkGraphService {
         let objectives = store.loadObjectives()
         let sessions = store.loadSessions()
         var activeID = defaults.string(forKey: activeObjectiveKey)
-        if let id = activeID, !objectives.contains(where: { $0.id == id }) {
-            activeID = objectives.first?.id
+        if let id = activeID {
+            if let objective = objectives.first(where: { $0.id == id }) {
+                if objective.status == .completed || objective.status == .abandoned {
+                    activeID = nil
+                }
+            } else {
+                activeID = objectives.first {
+                    $0.status != .completed && $0.status != .abandoned
+                }?.id
+            }
         }
         return (objectives, sessions, activeID)
     }

@@ -1,5 +1,9 @@
 import Foundation
 
+enum CredentialsStoreError: Error {
+    case rollbackFailed
+}
+
 /// UserDefaults keys + Keychain load/save for identity, models, port, onboarding, Hermes toggles.
 enum CredentialsStore {
     static let sessionKey = "conduit.session_id"
@@ -13,7 +17,11 @@ enum CredentialsStore {
     static let hermesCUKey = "conduit.hermes_computer_use"
 
     /// Load settings/credentials into the AppModel façade.
-    static func loadInto(_ model: AppModel, defaults: UserDefaults = .standard) {
+    static func loadInto(
+        _ model: AppModel,
+        defaults: UserDefaults = .standard,
+        keychain: KeychainStoreProtocol = KeychainStore.shared
+    ) {
         if let raw = defaults.string(forKey: identityKey),
            let identity = IdentityID(rawValue: raw) {
             model.selectedIdentity = identity
@@ -24,8 +32,8 @@ enum CredentialsStore {
         let port = defaults.integer(forKey: portKey)
         if port > 0 { model.runtimePort = port }
 
-        model.openaiAPIKey = KeychainStore.shared.get(account: .openai) ?? ""
-        model.geminiAPIKey = KeychainStore.shared.get(account: .gemini) ?? ""
+        model.openaiAPIKey = keychain.get(account: .openai) ?? ""
+        model.geminiAPIKey = keychain.get(account: .gemini) ?? ""
 
         model.hasCompletedOnboarding = defaults.bool(forKey: onboardingKey)
         if !model.hasCompletedOnboarding && model.hasAnyIdentity {
@@ -41,7 +49,43 @@ enum CredentialsStore {
     }
 
     /// Persist non-keychain settings + Keychain API keys from the model.
-    static func save(from model: AppModel, defaults: UserDefaults = .standard) throws {
+    static func save(
+        from model: AppModel,
+        defaults: UserDefaults = .standard,
+        keychain: KeychainStoreProtocol = KeychainStore.shared
+    ) throws {
+        let previousOpenAI = keychain.get(account: .openai)
+        let previousGemini = keychain.get(account: .gemini)
+
+        do {
+            try writeKeychainValue(
+                model.openaiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                account: .openai,
+                keychain: keychain
+            )
+            try writeKeychainValue(
+                model.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
+                account: .gemini,
+                keychain: keychain
+            )
+        } catch {
+            var rollbackFailed = false
+            do {
+                try restoreKeychainValue(previousGemini, account: .gemini, keychain: keychain)
+            } catch {
+                rollbackFailed = true
+            }
+            do {
+                try restoreKeychainValue(previousOpenAI, account: .openai, keychain: keychain)
+            } catch {
+                rollbackFailed = true
+            }
+            if rollbackFailed {
+                throw CredentialsStoreError.rollbackFailed
+            }
+            throw error
+        }
+
         defaults.set(model.selectedIdentity.rawValue, forKey: identityKey)
         defaults.set(model.openaiBaseURL, forKey: openaiBaseKey)
         defaults.set(model.openaiModel, forKey: openaiModelKey)
@@ -49,22 +93,29 @@ enum CredentialsStore {
         defaults.set(model.runtimePort, forKey: portKey)
         defaults.set(model.useHermesEngine, forKey: hermesEngineKey)
         defaults.set(model.hermesComputerUse, forKey: hermesCUKey)
+    }
 
-        if model.openaiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            try KeychainStore.shared.delete(account: .openai)
+    private static func writeKeychainValue(
+        _ value: String,
+        account: KeychainAccount,
+        keychain: KeychainStoreProtocol
+    ) throws {
+        if value.isEmpty {
+            try keychain.delete(account: account)
         } else {
-            try KeychainStore.shared.set(
-                model.openaiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                account: .openai
-            )
+            try keychain.set(value, account: account)
         }
-        if model.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            try KeychainStore.shared.delete(account: .gemini)
+    }
+
+    private static func restoreKeychainValue(
+        _ value: String?,
+        account: KeychainAccount,
+        keychain: KeychainStoreProtocol
+    ) throws {
+        if let value {
+            try keychain.set(value, account: account)
         } else {
-            try KeychainStore.shared.set(
-                model.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                account: .gemini
-            )
+            try keychain.delete(account: account)
         }
     }
 

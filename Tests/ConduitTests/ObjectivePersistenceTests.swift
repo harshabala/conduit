@@ -18,6 +18,23 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertEqual(model.activeObjective?.title, "Start a new review")
     }
 
+    func testFreshLoadDoesNotResurrectCompletedObjectiveAsActive() {
+        let store = InMemoryObjectiveStore()
+        let defaults = makeDefaults()
+        let model = makeModel(store: store, defaults: defaults)
+        let objective = Objective.create(title: "Finish and reload the review")
+        var completedObjective = objective
+        completedObjective.status = .completed
+        store.objectives = [completedObjective]
+        defaults.set(objective.id, forKey: model.workGraph.activeObjectiveKey)
+
+        let freshModel = makeModel(store: store, defaults: defaults)
+        freshModel.loadPersisted()
+
+        XCTAssertNil(freshModel.activeObjectiveID)
+        XCTAssertEqual(freshModel.objectives.first?.status, .completed)
+    }
+
     func testAbandoningObjectiveClearsActiveIDAndAllowsNewObjective() {
         let model = makeModel()
         let objective = Objective.create(title: "Abandon this review")
@@ -31,6 +48,23 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertEqual(model.objectives.first?.status, .abandoned)
         XCTAssertNotNil(model.createObjective(title: "Try a different review"))
         XCTAssertEqual(model.activeObjective?.title, "Try a different review")
+    }
+
+    func testFreshLoadDoesNotResurrectAbandonedObjectiveAsActive() {
+        let store = InMemoryObjectiveStore()
+        let defaults = makeDefaults()
+        let model = makeModel(store: store, defaults: defaults)
+        let objective = Objective.create(title: "Abandon and reload the review")
+        var abandonedObjective = objective
+        abandonedObjective.status = .abandoned
+        store.objectives = [abandonedObjective]
+        defaults.set(objective.id, forKey: model.workGraph.activeObjectiveKey)
+
+        let freshModel = makeModel(store: store, defaults: defaults)
+        freshModel.loadPersisted()
+
+        XCTAssertNil(freshModel.activeObjectiveID)
+        XCTAssertEqual(freshModel.objectives.first?.status, .abandoned)
     }
 
     func testCredentialSaveFailureKeepsOnboardingIncompleteAndRetryable() {
@@ -50,12 +84,40 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertTrue(model.hasCompletedOnboarding)
     }
 
-    private func makeModel() -> AppModel {
-        let defaults = UserDefaults(suiteName: "conduit-objective-tests-\(UUID().uuidString)")!
+    func testFailedCredentialSaveRollsBackPartialKeychainBeforeFreshLoad() {
+        let defaults = makeDefaults()
+        let keychain = InMemoryKeychainStore(failOnSet: .gemini)
+        let model = AppModel(credentialsSaver: { _ in })
+        model.openaiAPIKey = "openai-secret"
+        model.geminiAPIKey = "gemini-secret"
+
+        XCTAssertThrowsError(
+            try CredentialsStore.save(from: model, defaults: defaults, keychain: keychain)
+        )
+        XCTAssertEqual(keychain.setAccounts, [.openai, .gemini])
+        XCTAssertNil(keychain.value(for: .openai))
+
+        let freshModel = AppModel(credentialsSaver: { _ in })
+        CredentialsStore.loadInto(freshModel, defaults: defaults, keychain: keychain)
+
+        XCTAssertFalse(freshModel.hasCompletedOnboarding)
+        XCTAssertEqual(freshModel.openaiAPIKey, "")
+        XCTAssertEqual(freshModel.geminiAPIKey, "")
+    }
+
+    private func makeModel(
+        store: InMemoryObjectiveStore = InMemoryObjectiveStore(),
+        defaults: UserDefaults? = nil
+    ) -> AppModel {
+        let defaults = defaults ?? makeDefaults()
         return AppModel(
             credentialsSaver: { _ in },
-            workGraph: WorkGraphService(store: InMemoryObjectiveStore(), defaults: defaults)
+            workGraph: WorkGraphService(store: store, defaults: defaults)
         )
+    }
+
+    private func makeDefaults() -> UserDefaults {
+        UserDefaults(suiteName: "conduit-objective-tests-\(UUID().uuidString)")!
     }
 }
 
@@ -71,4 +133,40 @@ private final class InMemoryObjectiveStore: ObjectiveStoreProtocol {
     func saveObjectives(_ items: [Objective]) { objectives = items }
     func loadSessions() -> [WorkSessionRecord] { sessions }
     func saveSessions(_ items: [WorkSessionRecord]) { sessions = items }
+}
+
+private final class InMemoryKeychainStore: KeychainStoreProtocol {
+    private var values: [String: String] = [:]
+    private let failOnSet: KeychainAccount
+    private var hasFailed = false
+    private(set) var setAccounts: [KeychainAccount] = []
+
+    init(failOnSet: KeychainAccount) {
+        self.failOnSet = failOnSet
+    }
+
+    func value(for account: KeychainAccount) -> String? {
+        values[account.rawValue]
+    }
+
+    func set(_ value: String, account: KeychainAccount) throws {
+        setAccounts.append(account)
+        if account == failOnSet && !hasFailed {
+            hasFailed = true
+            throw CredentialStoreTestError.expected
+        }
+        values[account.rawValue] = value
+    }
+
+    func get(account: KeychainAccount) -> String? {
+        values[account.rawValue]
+    }
+
+    func delete(account: KeychainAccount) throws {
+        values.removeValue(forKey: account.rawValue)
+    }
+}
+
+private enum CredentialStoreTestError: Error {
+    case expected
 }

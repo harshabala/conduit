@@ -12,8 +12,14 @@ enum KeychainStoreError: Error {
     case encoding
 }
 
+protocol KeychainStoreProtocol {
+    func set(_ value: String, account: KeychainAccount) throws
+    func get(account: KeychainAccount) -> String?
+    func delete(account: KeychainAccount) throws
+}
+
 /// Local Keychain wrapper. Never log values.
-final class KeychainStore: @unchecked Sendable {
+final class KeychainStore: @unchecked Sendable, KeychainStoreProtocol {
     static let shared = KeychainStore()
 
     private let service = "ai.conduit.app"
