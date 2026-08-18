@@ -36,10 +36,6 @@ enum CredentialsStore {
         model.geminiAPIKey = keychain.get(account: .gemini) ?? ""
 
         model.hasCompletedOnboarding = defaults.bool(forKey: onboardingKey)
-        if !model.hasCompletedOnboarding && model.hasAnyIdentity {
-            model.hasCompletedOnboarding = true
-            defaults.set(true, forKey: onboardingKey)
-        }
         model.useHermesEngine = defaults.bool(forKey: hermesEngineKey)
         model.hermesComputerUse = defaults.bool(forKey: hermesCUKey)
         // Computer-use never defaults on from stale prefs without explicit opt-in each session
@@ -54,8 +50,8 @@ enum CredentialsStore {
         defaults: UserDefaults = .standard,
         keychain: KeychainStoreProtocol = KeychainStore.shared
     ) throws {
-        let previousOpenAI = keychain.get(account: .openai)
-        let previousGemini = keychain.get(account: .gemini)
+        let previousOpenAI = try keychain.read(account: .openai)
+        let previousGemini = try keychain.read(account: .gemini)
 
         do {
             try writeKeychainValue(

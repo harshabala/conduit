@@ -14,8 +14,15 @@ enum KeychainStoreError: Error {
 
 protocol KeychainStoreProtocol {
     func set(_ value: String, account: KeychainAccount) throws
-    func get(account: KeychainAccount) -> String?
+    func read(account: KeychainAccount) throws -> String?
     func delete(account: KeychainAccount) throws
+}
+
+extension KeychainStoreProtocol {
+    /// Compatibility wrapper for callers that cannot surface Keychain read failures.
+    func get(account: KeychainAccount) -> String? {
+        try? read(account: account)
+    }
 }
 
 /// Local Keychain wrapper. Never log values.
@@ -55,7 +62,7 @@ final class KeychainStore: @unchecked Sendable, KeychainStoreProtocol {
         }
     }
 
-    func get(account: KeychainAccount) -> String? {
+    func read(account: KeychainAccount) throws -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -65,10 +72,15 @@ final class KeychainStore: @unchecked Sendable, KeychainStoreProtocol {
         ]
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
-        guard status == errSecSuccess,
-              let data = item as? Data,
-              let string = String(data: data, encoding: .utf8) else {
+        if status == errSecItemNotFound {
             return nil
+        }
+        guard status == errSecSuccess else {
+            throw KeychainStoreError.unexpectedStatus(status)
+        }
+        guard let data = item as? Data,
+              let string = String(data: data, encoding: .utf8) else {
+            throw KeychainStoreError.encoding
         }
         return string
     }
