@@ -11,6 +11,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     var onOpenSettings: (() -> Void)?
     var onOpenApprovals: (() -> Void)?
     var onQuit: (() -> Void)?
+    var railVisibilityProvider: () -> Bool = { false }
 
     init(appModel: AppModel) {
         self.appModel = appModel
@@ -63,7 +64,11 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.addItem(status)
         menu.addItem(NSMenuItem.separator())
 
-        let show = NSMenuItem(title: "Show Rail", action: #selector(showRail), keyEquivalent: "l")
+        let show = NSMenuItem(
+            title: railVisibilityProvider() ? "Hide Rail" : "Show Rail",
+            action: #selector(showRail),
+            keyEquivalent: "l"
+        )
         show.keyEquivalentModifierMask = [.command, .shift]
         show.target = self
         menu.addItem(show)

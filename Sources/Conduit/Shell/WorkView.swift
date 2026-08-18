@@ -240,10 +240,22 @@ struct WorkView: View {
             }
 
             if let err = workMode.lastError, !err.isEmpty {
-                Text(err)
-                    .font(.system(size: 11))
-                    .foregroundStyle(ConduitTheme.danger)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(err)
+                        .font(.system(size: 11))
+                        .foregroundStyle(ConduitTheme.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if workMode.accessibilityRecoveryAvailable {
+                        Button("Open Accessibility prompt") {
+                            FocusSensor.requestTrust()
+                        }
+                        .font(.system(size: 11, weight: .regular))
+                        .buttonStyle(.plain)
+                        .foregroundStyle(ConduitTheme.ink)
+                        .frame(minHeight: ConduitTheme.minHitTarget, alignment: .leading)
+                        .accessibilityHint("Grants permission needed to read and resize work windows")
+                    }
+                }
             }
         }
     }

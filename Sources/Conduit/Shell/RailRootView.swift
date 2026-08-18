@@ -127,6 +127,15 @@ struct RailRootView: View {
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .lineLimit(2)
             Spacer(minLength: 4)
+            if appModel.actionAccessibilityRecoveryAvailable {
+                Button("Open Accessibility prompt") {
+                    FocusSensor.requestTrust()
+                }
+                .font(.system(size: 11, weight: .regular))
+                .buttonStyle(.plain)
+                .foregroundStyle(ConduitTheme.ink)
+                .accessibilityHint("Grants permission needed to complete this action")
+            }
             Button {
                 appModel.actionFeedback = nil
             } label: {

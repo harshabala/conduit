@@ -20,6 +20,11 @@ enum ActionExecutorError: LocalizedError {
         case .blocked(let m): return m
         }
     }
+
+    var needsAccessibilityRecovery: Bool {
+        if case .notTrusted = self { return true }
+        return false
+    }
 }
 
 /// Executes allowlisted native actions. No shell, no arbitrary scripts.
@@ -29,7 +34,7 @@ enum ActionExecutor {
         "com.apple.TextEdit"
     ]
 
-    static func run(_ action: ConduitAction) async throws -> String {
+    static func run(_ action: ConduitAction, target: FocusedAppTarget? = nil) async throws -> String {
         switch action.kind {
         case .openApp:
             return try await openApp(action.payload)
@@ -40,7 +45,7 @@ enum ActionExecutor {
         case .createTextEditDocument:
             return try await createTextEditDocument(action.payload)
         case .insertTextFrontApp:
-            return try insertTextFrontApp(action.payload)
+            return try insertTextFrontApp(action.payload, target: target)
         case .prepareMailto:
             return try prepareMailto(action.payload)
         case .copyToClipboard:
@@ -106,23 +111,44 @@ enum ActionExecutor {
         return "Created and opened TextEdit document at \(file.path)"
     }
 
-    private static func insertTextFrontApp(_ p: ActionPayload) throws -> String {
+    private static func insertTextFrontApp(_ p: ActionPayload, target: FocusedAppTarget?) throws -> String {
         guard let text = p.text, !text.isEmpty else { throw ActionExecutorError.invalidPayload }
         guard AXIsProcessTrusted() else { throw ActionExecutorError.notTrusted }
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              let bundle = app.bundleIdentifier else {
-            throw ActionExecutorError.axFailed("No frontmost app")
+        let resolvedTarget: FocusedAppTarget
+        if let target {
+            resolvedTarget = target
+        } else {
+            guard let app = NSWorkspace.shared.frontmostApplication,
+                  let bundle = app.bundleIdentifier else {
+                throw ActionExecutorError.axFailed("No frontmost app")
+            }
+            let context = FocusedAppContext(
+                bundleID: bundle,
+                appName: app.localizedName ?? bundle,
+                windowTitle: "",
+                secureFieldActive: false,
+                isExcluded: false,
+                axTrusted: true,
+                updatedAt: Date(),
+                processID: Int32(app.processIdentifier)
+            )
+            resolvedTarget = FocusedAppTarget(
+                context: context,
+                processID: Int32(app.processIdentifier)
+            )
         }
+        let bundle = resolvedTarget.context.bundleID
+        let appName = resolvedTarget.context.appName
         guard safeInsertBundles.contains(bundle) else {
-            throw ActionExecutorError.unsafeFrontApp(app.localizedName ?? bundle)
+            throw ActionExecutorError.unsafeFrontApp(appName)
         }
 
-        let appEl = AXUIElementCreateApplication(app.processIdentifier)
+        let appEl = AXUIElementCreateApplication(pid_t(resolvedTarget.processID))
         var focused: CFTypeRef?
         let st = AXUIElementCopyAttributeValue(appEl, kAXFocusedUIElementAttribute as CFString, &focused)
         guard st == .success, let focused else {
             // Fallback: paste via clipboard + Cmd+V (still only after app check)
-            return try pasteViaClipboard(text, appName: app.localizedName ?? bundle)
+            return try pasteViaClipboard(text, appName: appName)
         }
         let el = focused as! AXUIElement
         var roleRef: CFTypeRef?
@@ -132,9 +158,9 @@ enum ActionExecutor {
         }
         let set = AXUIElementSetAttributeValue(el, kAXValueAttribute as CFString, text as CFTypeRef)
         if set == .success {
-            return "Inserted \(text.count) characters into \(app.localizedName ?? bundle)"
+            return "Inserted \(text.count) characters into \(appName)"
         }
-        return try pasteViaClipboard(text, appName: app.localizedName ?? bundle)
+        return try pasteViaClipboard(text, appName: appName)
     }
 
     private static func pasteViaClipboard(_ text: String, appName: String) throws -> String {

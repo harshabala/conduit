@@ -5,6 +5,7 @@ import SwiftUI
 /// LSUIElement apps have no Dock icon, so "minimize" collapses the panel rather than dock iconify.
 final class ConduitRailPanel: NSPanel {
     var onMinimizeRequest: (() -> Void)?
+    var onCloseRequest: (() -> Void)?
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -16,6 +17,14 @@ final class ConduitRailPanel: NSPanel {
 
     override func performMiniaturize(_ sender: Any?) {
         onMinimizeRequest?()
+    }
+
+    override func close() {
+        if let onCloseRequest {
+            onCloseRequest()
+        } else {
+            super.close()
+        }
     }
 }
 
@@ -38,7 +47,14 @@ final class RailPanelController {
         self.workMode = workMode
     }
 
+    var isVisible: Bool {
+        panel?.isVisible == true
+    }
+
     func show() {
+        // Capture before making the rail key/frontmost. This is the target an
+        // approved insert-text action should continue to address.
+        appModel.capturedActionTarget = focusSensor.captureExternalTarget()
         if panel == nil {
             panel = makePanel()
         }
@@ -47,6 +63,11 @@ final class RailPanelController {
     }
 
     func hide() {
+        // Hiding is a global Work Mode exit path; title-bar close and the
+        // yellow button both route here as well.
+        if workMode.isActive {
+            workMode.exit(conduitPanel: panel)
+        }
         panel?.orderOut(nil)
     }
 
@@ -90,6 +111,9 @@ final class RailPanelController {
         panel.minSize = NSSize(width: 360, height: 520)
         panel.contentViewController = hosting
         panel.onMinimizeRequest = { [weak self] in
+            self?.hide()
+        }
+        panel.onCloseRequest = { [weak self] in
             self?.hide()
         }
 

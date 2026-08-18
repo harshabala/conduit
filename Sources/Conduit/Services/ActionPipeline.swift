@@ -174,7 +174,7 @@ final class ActionPipeline {
         payload: ActionPayload,
         risk: RiskClass? = nil
     ) -> ConduitAction {
-        let fp = ActionExecutor.fingerprint(kind: kind, payload: payload, focus: model.lastFocusContext)
+        let fp = ActionExecutor.fingerprint(kind: kind, payload: payload, focus: model.actionFocusContext)
         let action = ConduitAction.propose(
             kind: kind,
             title: title,
@@ -238,7 +238,7 @@ final class ActionPipeline {
         let currentFP = ActionExecutor.fingerprint(
             kind: model.actionLog[idx].kind,
             payload: model.actionLog[idx].payload,
-            focus: model.lastFocusContext
+            focus: model.actionFocusContext
         )
         if model.actionLog[idx].kind == .insertTextFrontApp,
            currentFP != model.actionLog[idx].targetFingerprint {
@@ -283,13 +283,15 @@ final class ActionPipeline {
             guard model.actionLog[idx].status == .approved else { return nil }
             model.actionLog[idx].status = .executing
             model.isExecutingAction = true
+            model.actionAccessibilityRecoveryAvailable = false
             model.actionFeedback = "Running: \(model.actionLog[idx].title)"
             return model.actionLog[idx]
         }
         guard let snapshot else { return }
+        let capturedTarget = await MainActor.run { model.capturedActionTarget }
 
         do {
-            let evidence = try await ActionExecutor.run(snapshot)
+            let evidence = try await ActionExecutor.run(snapshot, target: capturedTarget)
             await MainActor.run {
                 if let i = model.actionLog.firstIndex(where: { $0.id == id }) {
                     model.actionLog[i].status = .succeeded
@@ -312,6 +314,8 @@ final class ActionPipeline {
                         "Failed — manual fallback: \(manualFallback(for: model.actionLog[i])). Error: \(error.localizedDescription)"
                 }
                 model.actionFeedback = error.localizedDescription
+                model.actionAccessibilityRecoveryAvailable =
+                    (error as? ActionExecutorError)?.needsAccessibilityRecovery == true
                 model.isExecutingAction = false
                 persist(on: model)
             }

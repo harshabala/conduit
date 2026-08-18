@@ -241,6 +241,9 @@ struct FocusedAppContext: Equatable {
     var isExcluded: Bool
     var axTrusted: Bool
     var updatedAt: Date
+    /// Process used by allowlisted insert-text actions. It is ephemeral and
+    /// never persisted with work-session data.
+    var processID: Int32?
 
     static let empty = FocusedAppContext(
         bundleID: "",
@@ -249,7 +252,8 @@ struct FocusedAppContext: Equatable {
         secureFieldActive: false,
         isExcluded: false,
         axTrusted: false,
-        updatedAt: Date()
+        updatedAt: Date(),
+        processID: nil
     )
 
     var displayLine: String {
@@ -269,6 +273,11 @@ struct FocusedAppContext: Equatable {
         if !windowTitle.isEmpty { parts.append("Window: \(windowTitle)") }
         return parts.joined(separator: ". ")
     }
+}
+
+struct FocusedAppTarget: Equatable {
+    let context: FocusedAppContext
+    let processID: Int32
 }
 
 // MARK: - Work tile targets

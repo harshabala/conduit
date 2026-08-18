@@ -37,6 +37,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             focusSensor: focusSensor,
             workMode: workMode
         )
+        menuBar?.railVisibilityProvider = { [weak self] in
+            self?.rail?.isVisible == true
+        }
         rail?.show()
     }
 

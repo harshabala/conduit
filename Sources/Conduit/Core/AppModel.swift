@@ -182,6 +182,13 @@ final class AppModel: ObservableObject {
     @Published var sensingPaused: Bool = false
     /// Latest focus snapshot for chat grounding (updated by FocusSensor).
     @Published var lastFocusContext: FocusedAppContext = .empty
+    /// External target captured before the rail activates Conduit. Ephemeral;
+    /// used only to bind insert-text actions to the intended app process.
+    @Published var capturedActionTarget: FocusedAppTarget?
+
+    var actionFocusContext: FocusedAppContext {
+        capturedActionTarget?.context ?? lastFocusContext
+    }
 
     // M3 actions
     @Published var actionLog: [ConduitAction] = []
@@ -191,6 +198,7 @@ final class AppModel: ObservableObject {
     @Published var actionDraftEmail: String = ""
     @Published var actionDraftSubject: String = ""
     @Published var isExecutingAction: Bool = false
+    @Published var actionAccessibilityRecoveryAvailable = false
 
     /// Identities shown during first-run onboarding (no Hermes shortcut).
     static let onboardingIdentities: [IdentityID] = [.workFast, .deepWork]

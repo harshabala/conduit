@@ -5,6 +5,10 @@ import Foundation
 /// Polls frontmost app + condensed Accessibility snapshot (title only; never secure values).
 final class FocusSensor: ObservableObject {
     @Published private(set) var context: FocusedAppContext = .empty
+    /// The last non-Conduit app observed before the rail became frontmost.
+    /// Insert-text actions use this target's PID instead of resolving the
+    /// now-frontmost Conduit process.
+    @Published private(set) var capturedTarget: FocusedAppTarget?
 
     private var timer: Timer?
     private var exclusions: Set<String> = []
@@ -57,6 +61,11 @@ final class FocusSensor: ObservableObject {
             return
         }
         let bundle = app.bundleIdentifier ?? ""
+        guard !Self.isConduitBundle(bundle) else {
+            // The rail intentionally activates itself. Keep the last external
+            // context rather than recording Conduit as the user's work target.
+            return
+        }
         let name = app.localizedName ?? bundle
         let excluded = exclusions.contains(bundle)
 
@@ -77,8 +86,45 @@ final class FocusSensor: ObservableObject {
             secureFieldActive: secure,
             isExcluded: excluded,
             axTrusted: trusted,
-            updatedAt: Date()
+            updatedAt: Date(),
+            processID: Int32(app.processIdentifier)
         )
+    }
+
+    /// Captures the external frontmost app before RailPanelController calls
+    /// NSApp.activate. If Conduit is already frontmost, retain the prior target.
+    @discardableResult
+    func captureExternalTarget() -> FocusedAppTarget? {
+        guard let app = NSWorkspace.shared.frontmostApplication else {
+            return capturedTarget
+        }
+        let bundle = app.bundleIdentifier ?? ""
+        guard !Self.isConduitBundle(bundle) else {
+            return capturedTarget
+        }
+
+        let trusted = AXIsProcessTrusted()
+        let excluded = exclusions.contains(bundle)
+        let snapshot = trusted && !excluded && !bundle.isEmpty
+            ? Self.axSnapshot(for: app.processIdentifier)
+            : AXSnap(title: "", secureFieldActive: false)
+        let targetContext = FocusedAppContext(
+            bundleID: bundle,
+            appName: app.localizedName ?? bundle,
+            windowTitle: snapshot.secureFieldActive ? "" : snapshot.title,
+            secureFieldActive: snapshot.secureFieldActive,
+            isExcluded: excluded,
+            axTrusted: trusted,
+            updatedAt: Date(),
+            processID: Int32(app.processIdentifier)
+        )
+        let target = FocusedAppTarget(
+            context: targetContext,
+            processID: Int32(app.processIdentifier)
+        )
+        capturedTarget = target
+        context = targetContext
+        return target
     }
 
     /// Prompt Accessibility permission dialog once.
@@ -90,6 +136,12 @@ final class FocusSensor: ObservableObject {
     private struct AXSnap {
         var title: String
         var secureFieldActive: Bool
+    }
+
+    private static func isConduitBundle(_ bundleID: String) -> Bool {
+        bundleID == "ai.conduit.app"
+            || bundleID == "Conduit"
+            || bundleID == Bundle.main.bundleIdentifier
     }
 
     private static func axSnapshot(for pid: pid_t) -> AXSnap {
