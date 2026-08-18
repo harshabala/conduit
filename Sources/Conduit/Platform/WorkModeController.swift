@@ -12,6 +12,9 @@ final class WorkModeController: ObservableObject {
 
     private var lifecycle = WorkModeLifecycle()
     private var queuedConduitPanel: NSPanel?
+    private let windowReadinessRetryPolicy = WorkModeWindowReadinessRetryPolicy()
+    private var windowReadinessRetryTask: Task<Void, Never>?
+    private var windowReadinessRetryCount = 0
 
     var hasPendingTransition: Bool { lifecycle.hasPendingTransition }
     var transitionGate: WorkModeTransitionGate { lifecycle.transitionGate }
@@ -61,6 +64,9 @@ final class WorkModeController: ObservableObject {
 
         isActive = false
         workAppBundleID = nil
+        windowReadinessRetryTask?.cancel()
+        windowReadinessRetryTask = nil
+        windowReadinessRetryCount = 0
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
         let screenFrame = screen.frame
@@ -68,72 +74,19 @@ final class WorkModeController: ObservableObject {
         let conduitFrame = Self.conduitFrame(on: screen)
 
         NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] app, error in
+            let processID = app?.processIdentifier
+            let launchError = error?.localizedDescription
             Task { @MainActor [weak self] in
-                guard let self,
-                      self.lifecycle.canCommit(currentTransition) else { return }
-                guard error == nil, let app else {
-                    self.failTransition(
-                        error?.localizedDescription ?? "Couldn’t launch \(workBundleID)",
-                        conduitPanel: conduitPanel
-                    )
-                    return
-                }
-
-                if self.lifecycle.originalWindow(for: workBundleID) == nil {
-                    guard let originalFrame = Self.frameOfFrontWindow(
-                        pid: app.processIdentifier,
-                        screenFrame: screenFrame
-                    ) else {
-                        self.failTransition(
-                            "Couldn’t read the \(workBundleID) window — grant Accessibility in System Settings",
-                            conduitPanel: conduitPanel,
-                            needsAccessibilityRecovery: true
-                        )
-                        FocusSensor.requestTrust()
-                        return
-                    }
-                    self.lifecycle.captureOriginalWindow(
-                        target: workBundleID,
-                        processID: Int32(app.processIdentifier),
-                        frame: originalFrame
-                    )
-                }
-
-                let resized = Self.setFrontWindowFrame(
-                    pid: app.processIdentifier,
-                    frame: workFrame,
-                    screenFrame: screenFrame
+                self?.handleLaunchResult(
+                    processID: processID,
+                    launchError: launchError,
+                    workBundleID: workBundleID,
+                    transition: currentTransition,
+                    screenFrame: screenFrame,
+                    workFrame: workFrame,
+                    conduitFrame: conduitFrame,
+                    conduitPanel: conduitPanel
                 )
-                guard resized else {
-                    self.failTransition(
-                        "Couldn’t resize the work window — grant Accessibility in System Settings",
-                        conduitPanel: conduitPanel,
-                        needsAccessibilityRecovery: true
-                    )
-                    FocusSensor.requestTrust()
-                    return
-                }
-
-                guard self.lifecycle.commit(
-                    token: currentTransition,
-                    target: workBundleID,
-                    launchSucceeded: true,
-                    resizeSucceeded: true
-                ) else {
-                    self.failTransition(
-                        "Work Mode could not be activated",
-                        conduitPanel: conduitPanel
-                    )
-                    return
-                }
-
-                if let panel = conduitPanel {
-                    Self.setPanelFrame(panel, frame: conduitFrame)
-                    panel.makeKeyAndOrderFront(nil)
-                }
-                self.isActive = true
-                self.workAppBundleID = workBundleID
-                self.startQueuedTransitionIfNeeded(conduitPanel: conduitPanel)
             }
         }
     }
@@ -143,6 +96,7 @@ final class WorkModeController: ObservableObject {
     }
 
     func exit(conduitPanel: NSPanel?) {
+        cancelWindowReadinessRetry()
         queuedConduitPanel = nil
         let plan = lifecycle.exit()
         let result = restore(plan)
@@ -162,6 +116,7 @@ final class WorkModeController: ObservableObject {
         conduitPanel: NSPanel?,
         needsAccessibilityRecovery: Bool = false
     ) {
+        cancelWindowReadinessRetry()
         queuedConduitPanel = nil
         let plan = lifecycle.exit()
         let result = restore(plan)
@@ -180,6 +135,152 @@ final class WorkModeController: ObservableObject {
         let panel = queuedConduitPanel ?? conduitPanel
         queuedConduitPanel = nil
         enter(workBundleID: request.target, conduitPanel: panel)
+    }
+
+    private func handleLaunchResult(
+        processID: pid_t?,
+        launchError: String?,
+        workBundleID: String,
+        transition: WorkModeTransitionToken,
+        screenFrame: CGRect,
+        workFrame: CGRect,
+        conduitFrame: CGRect,
+        conduitPanel: NSPanel?
+    ) {
+        guard lifecycle.canCommit(transition) else { return }
+        guard launchError == nil, let processID else {
+            failTransition(
+                launchError ?? "Couldn’t launch \(workBundleID)",
+                conduitPanel: conduitPanel
+            )
+            return
+        }
+
+        windowReadinessRetryTask = nil
+        guard let runningApp = NSRunningApplication(processIdentifier: processID),
+              !runningApp.isTerminated else {
+            failWindowReadiness(
+                workBundleID: workBundleID,
+                conduitPanel: conduitPanel
+            )
+            return
+        }
+
+        if lifecycle.originalWindow(for: workBundleID) == nil {
+            guard let originalFrame = Self.frameOfFrontWindow(
+                pid: processID,
+                screenFrame: screenFrame
+            ) else {
+                scheduleWindowReadinessRetry(
+                    processID: processID,
+                    workBundleID: workBundleID,
+                    transition: transition,
+                    screenFrame: screenFrame,
+                    workFrame: workFrame,
+                    conduitFrame: conduitFrame,
+                    conduitPanel: conduitPanel
+                )
+                return
+            }
+            lifecycle.captureOriginalWindow(
+                target: workBundleID,
+                processID: Int32(processID),
+                frame: originalFrame
+            )
+        }
+
+        let resized = Self.setFrontWindowFrame(
+            pid: processID,
+            frame: workFrame,
+            screenFrame: screenFrame
+        )
+        guard resized else {
+            failTransition(
+                "Couldn’t resize the work window — grant Accessibility in System Settings",
+                conduitPanel: conduitPanel,
+                needsAccessibilityRecovery: true
+            )
+            FocusSensor.requestTrust()
+            return
+        }
+
+        guard lifecycle.commit(
+            token: transition,
+            target: workBundleID,
+            launchSucceeded: true,
+            resizeSucceeded: true
+        ) else {
+            failTransition(
+                "Work Mode could not be activated",
+                conduitPanel: conduitPanel
+            )
+            return
+        }
+
+        windowReadinessRetryCount = 0
+        if let panel = conduitPanel {
+            Self.setPanelFrame(panel, frame: conduitFrame)
+            panel.makeKeyAndOrderFront(nil)
+        }
+        isActive = true
+        self.workAppBundleID = workBundleID
+        startQueuedTransitionIfNeeded(conduitPanel: conduitPanel)
+    }
+
+    private func scheduleWindowReadinessRetry(
+        processID: pid_t,
+        workBundleID: String,
+        transition: WorkModeTransitionToken,
+        screenFrame: CGRect,
+        workFrame: CGRect,
+        conduitFrame: CGRect,
+        conduitPanel: NSPanel?
+    ) {
+        guard lifecycle.canCommit(transition) else { return }
+        switch windowReadinessRetryPolicy.decision(after: windowReadinessRetryCount) {
+        case .retry(let delay):
+            windowReadinessRetryCount += 1
+            windowReadinessRetryTask?.cancel()
+            windowReadinessRetryTask = Task { @MainActor [weak self] in
+                do {
+                    try await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, let self,
+                      self.lifecycle.canCommit(transition) else { return }
+                self.handleLaunchResult(
+                    processID: processID,
+                    launchError: nil,
+                    workBundleID: workBundleID,
+                    transition: transition,
+                    screenFrame: screenFrame,
+                    workFrame: workFrame,
+                    conduitFrame: conduitFrame,
+                    conduitPanel: conduitPanel
+                )
+            }
+        case .failed:
+            failWindowReadiness(
+                workBundleID: workBundleID,
+                conduitPanel: conduitPanel
+            )
+        }
+    }
+
+    private func failWindowReadiness(workBundleID: String, conduitPanel: NSPanel?) {
+        failTransition(
+            "Couldn’t read the \(workBundleID) window — grant Accessibility in System Settings",
+            conduitPanel: conduitPanel,
+            needsAccessibilityRecovery: true
+        )
+        FocusSensor.requestTrust()
+    }
+
+    private func cancelWindowReadinessRetry() {
+        windowReadinessRetryTask?.cancel()
+        windowReadinessRetryTask = nil
+        windowReadinessRetryCount = 0
     }
 
     private func restore(_ plan: WorkModeRestorePlan) -> WorkModeRestoreResult {

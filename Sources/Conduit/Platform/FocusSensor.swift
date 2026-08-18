@@ -3,6 +3,7 @@ import ApplicationServices
 import Foundation
 
 /// Polls frontmost app + condensed Accessibility snapshot (title only; never secure values).
+@MainActor
 final class FocusSensor: ObservableObject {
     @Published private(set) var context: FocusedAppContext = .empty
     /// The last non-Conduit app observed before the rail became frontmost.
@@ -11,6 +12,7 @@ final class FocusSensor: ObservableObject {
     @Published private(set) var capturedTarget: FocusedAppTarget?
 
     private var timer: Timer?
+    private var activationObserver: NSObjectProtocol?
     private var exclusions: Set<String> = []
 
     func start(interval: TimeInterval = 1.0) {
@@ -18,23 +20,31 @@ final class FocusSensor: ObservableObject {
         loadExclusions()
         tick()
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            DispatchQueue.main.async { self?.tick() }
+            Task { @MainActor [weak self] in
+                self?.tick()
+            }
         }
         if let timer {
             RunLoop.main.add(timer, forMode: .common)
         }
-        NSWorkspace.shared.notificationCenter.addObserver(
-            self,
-            selector: #selector(appActivated),
-            name: NSWorkspace.didActivateApplicationNotification,
-            object: nil
-        )
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.tick()
+            }
+        }
     }
 
     func stop() {
         timer?.invalidate()
         timer = nil
-        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        if let activationObserver {
+            NSWorkspace.shared.notificationCenter.removeObserver(activationObserver)
+            self.activationObserver = nil
+        }
     }
 
     func setExcluded(_ bundleIDs: Set<String>) {
@@ -49,10 +59,6 @@ final class FocusSensor: ObservableObject {
     }
 
     var excludedBundleIDs: Set<String> { exclusions }
-
-    @objc private func appActivated(_ note: Notification) {
-        tick()
-    }
 
     func tick() {
         let trusted = AXIsProcessTrusted()

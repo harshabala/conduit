@@ -113,6 +113,17 @@ final class WorkModeLifecycleTests: XCTestCase {
         XCTAssertNil(lifecycle.queuedTransition)
     }
 
+    func testWindowReadinessRetryPolicyUsesBoundedBackoff() {
+        let policy = WorkModeWindowReadinessRetryPolicy()
+
+        XCTAssertEqual(policy.decision(after: 0), .retry(after: 0.05))
+        XCTAssertEqual(policy.decision(after: 1), .retry(after: 0.1))
+        XCTAssertEqual(policy.decision(after: 2), .retry(after: 0.2))
+        XCTAssertEqual(policy.decision(after: 3), .retry(after: 0.4))
+        XCTAssertEqual(policy.decision(after: 4), .failed)
+        XCTAssertEqual(policy.decision(after: 99), .failed)
+    }
+
     func testFailedRestoresRemainBookkeptForRetryAndKeepLifecycleActive() {
         var lifecycle = WorkModeLifecycle()
         let conduitFrame = CGRect(x: 10, y: 10, width: 400, height: 700)

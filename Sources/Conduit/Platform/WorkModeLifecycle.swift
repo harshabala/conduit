@@ -21,6 +21,21 @@ enum WorkModeTransitionDecision: Equatable {
     case queued
 }
 
+enum WorkModeWindowReadinessRetryDecision: Equatable {
+    case retry(after: TimeInterval)
+    case failed
+}
+
+/// Bounds the short period in which a launched app can expose its first AX window.
+struct WorkModeWindowReadinessRetryPolicy: Equatable {
+    private let delays: [TimeInterval] = [0.05, 0.1, 0.2, 0.4]
+
+    func decision(after retryCount: Int) -> WorkModeWindowReadinessRetryDecision {
+        guard retryCount >= 0, retryCount < delays.count else { return .failed }
+        return .retry(after: delays[retryCount])
+    }
+}
+
 /// AppKit-independent invalidation boundary shared by Work Mode and the rail.
 final class WorkModeTransitionGate {
     private var generation: UInt64 = 0

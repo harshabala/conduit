@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 @testable import Conduit
 
@@ -83,7 +84,7 @@ final class ActionExecutorTests: XCTestCase {
         XCTAssertEqual(clipboard.value, "inserted")
     }
 
-    func testClipboardFallbackSkipsDelayedRestoreAfterUserClipboardChange() throws {
+    func testClipboardFallbackInjectedSchedulerObservesDelayedRestoreFailure() throws {
         let target = makeTarget()
         let clipboard = TestClipboard(value: "before")
         var restore: (() -> Bool)?
@@ -101,7 +102,9 @@ final class ActionExecutorTests: XCTestCase {
 
         clipboard.simulateUserChange(to: "user value")
 
-        XCTAssertFalse(restore?() ?? true)
+        let schedulerObservedFailure = !(restore?() ?? true)
+
+        XCTAssertTrue(schedulerObservedFailure)
         XCTAssertEqual(clipboard.value, "user value")
     }
 
@@ -200,6 +203,32 @@ final class ActionExecutorTests: XCTestCase {
         XCTAssertEqual(pasteboard.events, ["clear"])
     }
 
+    func testSystemClipboardSnapshotRestoresAllRepresentations() {
+        let original = ActionExecutorPasteboardSnapshot(items: [
+            ActionExecutorPasteboardItemSnapshot(representations: [
+                ActionExecutorPasteboardRepresentation(
+                    type: NSPasteboard.PasteboardType.string.rawValue,
+                    data: Data("before".utf8)
+                ),
+                ActionExecutorPasteboardRepresentation(
+                    type: "public.png",
+                    data: Data([0x89, 0x50, 0x4E, 0x47])
+                )
+            ])
+        ])
+        let pasteboard = TestPasteboard(
+            changeCount: 12,
+            clearAdvancesChangeCount: true,
+            items: original.items
+        )
+        let clipboard = SystemActionExecutorClipboard(pasteboard: pasteboard)
+
+        XCTAssertEqual(clipboard.snapshot(), original)
+        XCTAssertTrue(clipboard.replace(with: "bridge"))
+        XCTAssertTrue(clipboard.restore(original))
+        XCTAssertEqual(pasteboard.items, original.items)
+    }
+
     private func makeTarget() -> FocusedAppTarget {
         FocusedAppTarget(
             context: FocusedAppContext(
@@ -223,15 +252,22 @@ private final class TestClipboard: ActionExecutorClipboard {
     var events: [String] = []
     private var replacementAttempt = 0
     private let failedReplacementAttempts: Set<Int>
+    private var snapshotValue: ActionExecutorPasteboardSnapshot
 
-    init(value: String?, failedReplacementAttempts: Set<Int> = [], changeCount: Int = 0) {
+    init(
+        value: String?,
+        failedReplacementAttempts: Set<Int> = [],
+        changeCount: Int = 0,
+        snapshot: ActionExecutorPasteboardSnapshot? = nil
+    ) {
         self.value = value
         self.changeCount = changeCount
         self.failedReplacementAttempts = failedReplacementAttempts
+        self.snapshotValue = snapshot ?? Self.snapshot(for: value)
     }
 
-    func string() -> String? {
-        value
+    func snapshot() -> ActionExecutorPasteboardSnapshot {
+        snapshotValue
     }
 
     @discardableResult
@@ -242,6 +278,21 @@ private final class TestClipboard: ActionExecutorClipboard {
             return false
         }
         self.value = value
+        snapshotValue = Self.snapshot(for: value)
+        changeCount += 1
+        events.append("clipboard:\(value ?? "nil")")
+        return true
+    }
+
+    @discardableResult
+    func restore(_ snapshot: ActionExecutorPasteboardSnapshot) -> Bool {
+        replacementAttempt += 1
+        guard !failedReplacementAttempts.contains(replacementAttempt) else {
+            events.append("clipboard-restore-failed")
+            return false
+        }
+        snapshotValue = snapshot
+        value = Self.stringValue(from: snapshot)
         changeCount += 1
         events.append("clipboard:\(value ?? "nil")")
         return true
@@ -249,7 +300,29 @@ private final class TestClipboard: ActionExecutorClipboard {
 
     func simulateUserChange(to value: String?) {
         self.value = value
+        snapshotValue = Self.snapshot(for: value)
         changeCount += 1
+    }
+
+    private static func snapshot(for value: String?) -> ActionExecutorPasteboardSnapshot {
+        guard let value else { return ActionExecutorPasteboardSnapshot(items: []) }
+        return ActionExecutorPasteboardSnapshot(items: [
+            ActionExecutorPasteboardItemSnapshot(representations: [
+                ActionExecutorPasteboardRepresentation(
+                    type: NSPasteboard.PasteboardType.string.rawValue,
+                    data: Data(value.utf8)
+                )
+            ])
+        ])
+    }
+
+    private static func stringValue(from snapshot: ActionExecutorPasteboardSnapshot) -> String? {
+        guard let representation = snapshot.items.first?.representations.first(where: {
+            $0.type == NSPasteboard.PasteboardType.string.rawValue
+        }) else {
+            return nil
+        }
+        return String(data: representation.data, encoding: .utf8)
     }
 }
 
@@ -257,19 +330,26 @@ private final class TestPasteboard: ActionExecutorPasteboard {
     var changeCount: Int
     let clearAdvancesChangeCount: Bool
     var events: [String] = []
+    private(set) var items: [ActionExecutorPasteboardItemSnapshot]
 
-    init(changeCount: Int, clearAdvancesChangeCount: Bool) {
+    init(
+        changeCount: Int,
+        clearAdvancesChangeCount: Bool,
+        items: [ActionExecutorPasteboardItemSnapshot] = []
+    ) {
         self.changeCount = changeCount
         self.clearAdvancesChangeCount = clearAdvancesChangeCount
+        self.items = items
     }
 
-    func string(forType: NSPasteboard.PasteboardType) -> String? {
-        nil
+    func actionExecutorItems() -> [ActionExecutorPasteboardItemSnapshot] {
+        items
     }
 
     @discardableResult
     func clearContents() -> Int {
         events.append("clear")
+        items = []
         if clearAdvancesChangeCount {
             changeCount += 1
         }
@@ -277,8 +357,23 @@ private final class TestPasteboard: ActionExecutorPasteboard {
     }
 
     @discardableResult
-    func setString(_ string: String, forType: NSPasteboard.PasteboardType) -> Bool {
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool {
         events.append("set:\(string)")
+        items = [
+            ActionExecutorPasteboardItemSnapshot(representations: [
+                ActionExecutorPasteboardRepresentation(
+                    type: type.rawValue,
+                    data: Data(string.utf8)
+                )
+            ])
+        ]
+        return true
+    }
+
+    @discardableResult
+    func write(_ items: [ActionExecutorPasteboardItemSnapshot]) -> Bool {
+        self.items = items
+        events.append("write:\(items.count)")
         return true
     }
 }

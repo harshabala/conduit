@@ -2,23 +2,71 @@ import AppKit
 import ApplicationServices
 import Foundation
 
+struct ActionExecutorPasteboardRepresentation: Equatable {
+    let type: String
+    let data: Data
+}
+
+struct ActionExecutorPasteboardItemSnapshot: Equatable {
+    let representations: [ActionExecutorPasteboardRepresentation]
+}
+
+struct ActionExecutorPasteboardSnapshot: Equatable {
+    let items: [ActionExecutorPasteboardItemSnapshot]
+}
+
 protocol ActionExecutorClipboard {
     var changeCount: Int { get }
-    func string() -> String?
+    func snapshot() -> ActionExecutorPasteboardSnapshot
     @discardableResult
     func replace(with value: String?) -> Bool
+    @discardableResult
+    func restore(_ snapshot: ActionExecutorPasteboardSnapshot) -> Bool
 }
 
 protocol ActionExecutorPasteboard {
     var changeCount: Int { get }
-    func string(forType type: NSPasteboard.PasteboardType) -> String?
+    func actionExecutorItems() -> [ActionExecutorPasteboardItemSnapshot]
     @discardableResult
     func clearContents() -> Int
     @discardableResult
     func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool
+    @discardableResult
+    func write(_ items: [ActionExecutorPasteboardItemSnapshot]) -> Bool
 }
 
-extension NSPasteboard: ActionExecutorPasteboard {}
+extension NSPasteboard: ActionExecutorPasteboard {
+    func actionExecutorItems() -> [ActionExecutorPasteboardItemSnapshot] {
+        (pasteboardItems ?? []).map { item in
+            ActionExecutorPasteboardItemSnapshot(
+                representations: item.types.compactMap { type in
+                    guard let data = item.data(forType: type) else { return nil }
+                    return ActionExecutorPasteboardRepresentation(
+                        type: type.rawValue,
+                        data: data
+                    )
+                }
+            )
+        }
+    }
+
+    @discardableResult
+    func write(_ items: [ActionExecutorPasteboardItemSnapshot]) -> Bool {
+        guard !items.isEmpty else { return true }
+        let pasteboardItems = items.compactMap { snapshot -> NSPasteboardItem? in
+            let item = NSPasteboardItem()
+            for representation in snapshot.representations {
+                let type = NSPasteboard.PasteboardType(rawValue: representation.type)
+                guard item.setData(representation.data, forType: type) else {
+                    return nil
+                }
+            }
+            return item
+        }
+        guard pasteboardItems.count == items.count else { return false }
+        return writeObjects(pasteboardItems)
+    }
+}
 
 protocol ActionExecutorTargetActivator {
     func activate(processID: Int32) -> Bool
@@ -37,8 +85,8 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
 
     var changeCount: Int { pasteboard.changeCount }
 
-    func string() -> String? {
-        pasteboard.string(forType: .string)
+    func snapshot() -> ActionExecutorPasteboardSnapshot {
+        ActionExecutorPasteboardSnapshot(items: pasteboard.actionExecutorItems())
     }
 
     @discardableResult
@@ -49,6 +97,13 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
             return pasteboard.setString(value, forType: .string)
         }
         return true
+    }
+
+    @discardableResult
+    func restore(_ snapshot: ActionExecutorPasteboardSnapshot) -> Bool {
+        let previousChangeCount = pasteboard.changeCount
+        guard pasteboard.clearContents() > previousChangeCount else { return false }
+        return pasteboard.write(snapshot.items)
     }
 }
 
@@ -293,7 +348,9 @@ enum ActionExecutor {
         eventPoster: ActionExecutorPasteEventPoster,
         scheduleRestore: @escaping (@escaping () -> Bool) -> Void = { restore in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                _ = restore()
+                if !restore() {
+                    NSLog("Conduit: Delayed clipboard restore reported failure")
+                }
             }
         }
     ) throws -> String {
@@ -303,9 +360,9 @@ enum ActionExecutor {
             )
         }
 
-        let previous = clipboard.string()
+        let previous = clipboard.snapshot()
         guard clipboard.replace(with: text) else {
-            guard clipboard.replace(with: previous) else {
+            guard clipboard.restore(previous) else {
                 throw ActionExecutorError.blocked(
                     "Couldn’t update clipboard; couldn’t restore clipboard"
                 )
@@ -319,7 +376,7 @@ enum ActionExecutor {
                     "Couldn’t post paste event; clipboard changed before restore"
                 )
             }
-            guard clipboard.replace(with: previous) else {
+            guard clipboard.restore(previous) else {
                 throw ActionExecutorError.blocked(
                     "Couldn’t post paste event; couldn’t restore clipboard"
                 )
@@ -331,7 +388,7 @@ enum ActionExecutor {
                 NSLog("Conduit: Skipping clipboard restore because the clipboard changed after paste")
                 return false
             }
-            guard clipboard.replace(with: previous) else {
+            guard clipboard.restore(previous) else {
                 NSLog("Conduit: Couldn’t restore clipboard after paste")
                 return false
             }
