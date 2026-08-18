@@ -71,6 +71,15 @@ final class WorkModeLifecycleTests: XCTestCase {
         XCTAssertNil(lifecycle.activeTarget)
     }
 
+    func testSecondBeginIsRejectedWhileTransitionIsPending() {
+        var lifecycle = WorkModeLifecycle()
+        let first = lifecycle.beginIfIdle(conduitFrame: CGRect(x: 0, y: 0, width: 400, height: 700))
+
+        XCTAssertNotNil(first)
+        XCTAssertNil(lifecycle.beginIfIdle(conduitFrame: CGRect(x: 20, y: 20, width: 500, height: 800)))
+        XCTAssertEqual(lifecycle.pendingTransition, first)
+    }
+
     func testFailedRestoresRemainBookkeptForRetryAndKeepLifecycleActive() {
         var lifecycle = WorkModeLifecycle()
         let conduitFrame = CGRect(x: 10, y: 10, width: 400, height: 700)

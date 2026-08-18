@@ -95,6 +95,12 @@ struct WorkModeLifecycle {
     }
 
     @discardableResult
+    mutating func beginIfIdle(conduitFrame: CGRect?) -> WorkModeTransitionToken? {
+        guard pendingTransition == nil else { return nil }
+        return begin(conduitFrame: conduitFrame)
+    }
+
+    @discardableResult
     mutating func begin(conduitFrame: CGRect?) -> WorkModeTransitionToken {
         let token = transitionGate.begin()
         pendingTransition = token

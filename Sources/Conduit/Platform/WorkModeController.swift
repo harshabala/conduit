@@ -30,7 +30,9 @@ final class WorkModeController: ObservableObject {
             return
         }
 
-        let currentTransition = lifecycle.begin(conduitFrame: conduitPanel?.frame)
+        guard let currentTransition = lifecycle.beginIfIdle(conduitFrame: conduitPanel?.frame) else {
+            return
+        }
 
         // A switch starts by putting the previous target back exactly where it
         // was. The old snapshot remains in the ledger for the eventual exit.
