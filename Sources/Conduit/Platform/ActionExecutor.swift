@@ -9,6 +9,7 @@ protocol ActionExecutorClipboard {
 }
 
 protocol ActionExecutorPasteboard {
+    var changeCount: Int { get }
     func string(forType type: NSPasteboard.PasteboardType) -> String?
     @discardableResult
     func clearContents() -> Int
@@ -39,7 +40,8 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
 
     @discardableResult
     func replace(with value: String?) -> Bool {
-        guard pasteboard.clearContents() != 0 else { return false }
+        let previousChangeCount = pasteboard.changeCount
+        guard pasteboard.clearContents() > previousChangeCount else { return false }
         if let value {
             return pasteboard.setString(value, forType: .string)
         }

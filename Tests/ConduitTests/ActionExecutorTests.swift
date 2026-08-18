@@ -171,7 +171,7 @@ final class ActionExecutorTests: XCTestCase {
     }
 
     func testSystemClipboardReportsClearFailureWhenRestoringNil() {
-        let pasteboard = TestPasteboard(clearResult: 0)
+        let pasteboard = TestPasteboard(changeCount: 12, clearAdvancesChangeCount: false)
         let clipboard = SystemActionExecutorClipboard(pasteboard: pasteboard)
 
         XCTAssertFalse(clipboard.replace(with: nil))
@@ -224,11 +224,13 @@ private final class TestClipboard: ActionExecutorClipboard {
 }
 
 private final class TestPasteboard: ActionExecutorPasteboard {
-    let clearResult: Int
+    var changeCount: Int
+    let clearAdvancesChangeCount: Bool
     var events: [String] = []
 
-    init(clearResult: Int) {
-        self.clearResult = clearResult
+    init(changeCount: Int, clearAdvancesChangeCount: Bool) {
+        self.changeCount = changeCount
+        self.clearAdvancesChangeCount = clearAdvancesChangeCount
     }
 
     func string(forType: NSPasteboard.PasteboardType) -> String? {
@@ -238,7 +240,10 @@ private final class TestPasteboard: ActionExecutorPasteboard {
     @discardableResult
     func clearContents() -> Int {
         events.append("clear")
-        return clearResult
+        if clearAdvancesChangeCount {
+            changeCount += 1
+        }
+        return changeCount
     }
 
     @discardableResult
