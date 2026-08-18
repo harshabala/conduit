@@ -71,6 +71,11 @@ struct WorkModeRestoreResult: Equatable {
 }
 
 /// AppKit-independent state for Work Mode's all-or-nothing lifecycle.
+///
+/// This is value state with one intentionally shared reference: the gate is
+/// also owned by RailPanelLifecycle so rail hide/close can invalidate an
+/// in-flight transition. Keep the lifecycle owned by one WorkModeController;
+/// copying it would copy the state while retaining the shared gate.
 struct WorkModeLifecycle {
     private(set) var conduitFrame: CGRect?
     private(set) var originalWindows: [String: WorkModeWindowSnapshot] = [:]

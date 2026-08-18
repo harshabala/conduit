@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         appModel.endCurrentSessionSummary()
         appModel.persistAllLocalState()
         focusSensor.stop()
-        if workMode.isActive {
+        if workMode.isActive || workMode.hasPendingTransition {
             workMode.exit(conduitPanel: rail?.panel)
         }
         runtime.stop()

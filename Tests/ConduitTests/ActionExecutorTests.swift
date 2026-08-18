@@ -117,6 +117,59 @@ final class ActionExecutorTests: XCTestCase {
         XCTAssertEqual(clipboard.value, "before")
     }
 
+    func testClipboardFallbackReportsReplacementWriteFailure() {
+        let target = makeTarget()
+        let clipboard = TestClipboard(value: "before", failedReplacementAttempts: [1])
+        let activator = TestTargetActivator { _ in true }
+        var didPostPaste = false
+        let eventPoster = TestPasteEventPoster {
+            didPostPaste = true
+            return true
+        }
+
+        XCTAssertThrowsError(try ActionExecutor.performClipboardFallback(
+            text: "inserted",
+            appName: "TextEdit",
+            target: target,
+            clipboard: clipboard,
+            targetActivator: activator,
+            eventPoster: eventPoster,
+            scheduleRestore: { _ in }
+        )) { error in
+            XCTAssertEqual(
+                (error as? ActionExecutorError)?.errorDescription,
+                "Couldn’t update clipboard"
+            )
+        }
+
+        XCTAssertFalse(didPostPaste)
+        XCTAssertEqual(clipboard.value, "before")
+    }
+
+    func testClipboardFallbackReportsRestoreFailureAfterPasteAbort() {
+        let target = makeTarget()
+        let clipboard = TestClipboard(value: "before", failedReplacementAttempts: [2])
+        let activator = TestTargetActivator { _ in true }
+        let eventPoster = TestPasteEventPoster { false }
+
+        XCTAssertThrowsError(try ActionExecutor.performClipboardFallback(
+            text: "inserted",
+            appName: "TextEdit",
+            target: target,
+            clipboard: clipboard,
+            targetActivator: activator,
+            eventPoster: eventPoster,
+            scheduleRestore: { _ in }
+        )) { error in
+            XCTAssertEqual(
+                (error as? ActionExecutorError)?.errorDescription,
+                "Couldn’t post paste event; couldn’t restore clipboard"
+            )
+        }
+
+        XCTAssertEqual(clipboard.value, "inserted")
+    }
+
     private func makeTarget() -> FocusedAppTarget {
         FocusedAppTarget(
             context: FocusedAppContext(
@@ -137,18 +190,28 @@ final class ActionExecutorTests: XCTestCase {
 private final class TestClipboard: ActionExecutorClipboard {
     var value: String?
     var events: [String] = []
+    private var replacementAttempt = 0
+    private let failedReplacementAttempts: Set<Int>
 
-    init(value: String?) {
+    init(value: String?, failedReplacementAttempts: Set<Int> = []) {
         self.value = value
+        self.failedReplacementAttempts = failedReplacementAttempts
     }
 
     func string() -> String? {
         value
     }
 
-    func replace(with value: String?) {
+    @discardableResult
+    func replace(with value: String?) -> Bool {
+        replacementAttempt += 1
+        guard !failedReplacementAttempts.contains(replacementAttempt) else {
+            events.append("clipboard-failed:\(value ?? "nil")")
+            return false
+        }
         self.value = value
         events.append("clipboard:\(value ?? "nil")")
+        return true
     }
 }
 

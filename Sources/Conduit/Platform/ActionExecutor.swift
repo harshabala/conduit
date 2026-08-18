@@ -4,7 +4,8 @@ import Foundation
 
 protocol ActionExecutorClipboard {
     func string() -> String?
-    func replace(with value: String?)
+    @discardableResult
+    func replace(with value: String?) -> Bool
 }
 
 protocol ActionExecutorTargetActivator {
@@ -22,11 +23,13 @@ private struct SystemActionExecutorClipboard: ActionExecutorClipboard {
         pasteboard.string(forType: .string)
     }
 
-    func replace(with value: String?) {
+    @discardableResult
+    func replace(with value: String?) -> Bool {
         pasteboard.clearContents()
         if let value {
-            pasteboard.setString(value, forType: .string)
+            return pasteboard.setString(value, forType: .string)
         }
+        return true
     }
 }
 
@@ -269,8 +272,10 @@ enum ActionExecutor {
         clipboard: ActionExecutorClipboard,
         targetActivator: ActionExecutorTargetActivator,
         eventPoster: ActionExecutorPasteEventPoster,
-        scheduleRestore: @escaping (@escaping () -> Void) -> Void = { restore in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: restore)
+        scheduleRestore: @escaping (@escaping () -> Bool) -> Void = { restore in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                _ = restore()
+            }
         }
     ) throws -> String {
         guard targetActivator.activate(processID: target.processID) else {
@@ -280,13 +285,28 @@ enum ActionExecutor {
         }
 
         let previous = clipboard.string()
-        clipboard.replace(with: text)
+        guard clipboard.replace(with: text) else {
+            guard clipboard.replace(with: previous) else {
+                throw ActionExecutorError.blocked(
+                    "Couldn’t update clipboard; couldn’t restore clipboard"
+                )
+            }
+            throw ActionExecutorError.blocked("Couldn’t update clipboard")
+        }
         guard eventPoster.postPaste() else {
-            clipboard.replace(with: previous)
+            guard clipboard.replace(with: previous) else {
+                throw ActionExecutorError.blocked(
+                    "Couldn’t post paste event; couldn’t restore clipboard"
+                )
+            }
             throw ActionExecutorError.blocked("Couldn’t post paste event")
         }
         scheduleRestore {
-            clipboard.replace(with: previous)
+            guard clipboard.replace(with: previous) else {
+                NSLog("Conduit: Couldn’t restore clipboard after paste")
+                return false
+            }
+            return true
         }
         return "Pasted \(text.count) characters into \(appName) (clipboard bridge)"
     }

@@ -57,9 +57,11 @@ final class WorkModeLifecycleTests: XCTestCase {
     func testExitInvalidatesPendingTransitionBeforeAsyncCommit() {
         var lifecycle = WorkModeLifecycle()
         lifecycle.begin(conduitFrame: CGRect(x: 0, y: 0, width: 400, height: 700))
+        XCTAssertTrue(lifecycle.hasPendingTransition)
 
         _ = lifecycle.exit()
 
+        XCTAssertFalse(lifecycle.hasPendingTransition)
         XCTAssertFalse(lifecycle.commit(
             target: "com.apple.Safari",
             launchSucceeded: true,
