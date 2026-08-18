@@ -4,24 +4,46 @@ import Foundation
 
 struct ActionExecutorPasteboardRepresentation: Equatable {
     let type: String
-    let data: Data
+    let data: Data?
 }
 
 struct ActionExecutorPasteboardItemSnapshot: Equatable {
     let representations: [ActionExecutorPasteboardRepresentation]
+
+    var isRestorable: Bool {
+        representations.allSatisfy { $0.data != nil }
+    }
 }
 
 struct ActionExecutorPasteboardSnapshot: Equatable {
     let items: [ActionExecutorPasteboardItemSnapshot]
+
+    var isRestorable: Bool {
+        items.allSatisfy(\.isRestorable)
+    }
+}
+
+struct ActionExecutorClipboardMutationResult: Equatable {
+    let succeeded: Bool
+    let beforeChangeCount: Int
+    let afterChangeCount: Int
+}
+
+enum ActionExecutorClipboardRestoreResult: Equatable {
+    case restored
+    case clipboardChanged
+    case failed
 }
 
 protocol ActionExecutorClipboard {
-    var changeCount: Int { get }
     func snapshot() -> ActionExecutorPasteboardSnapshot
     @discardableResult
-    func replace(with value: String?) -> Bool
+    func replace(with value: String?) -> ActionExecutorClipboardMutationResult
     @discardableResult
-    func restore(_ snapshot: ActionExecutorPasteboardSnapshot) -> Bool
+    func restore(
+        _ snapshot: ActionExecutorPasteboardSnapshot,
+        expectedChangeCount: Int
+    ) -> ActionExecutorClipboardRestoreResult
 }
 
 protocol ActionExecutorPasteboard {
@@ -39,11 +61,10 @@ extension NSPasteboard: ActionExecutorPasteboard {
     func actionExecutorItems() -> [ActionExecutorPasteboardItemSnapshot] {
         (pasteboardItems ?? []).map { item in
             ActionExecutorPasteboardItemSnapshot(
-                representations: item.types.compactMap { type in
-                    guard let data = item.data(forType: type) else { return nil }
-                    return ActionExecutorPasteboardRepresentation(
+                representations: item.types.map { type in
+                    ActionExecutorPasteboardRepresentation(
                         type: type.rawValue,
-                        data: data
+                        data: item.data(forType: type)
                     )
                 }
             )
@@ -57,7 +78,8 @@ extension NSPasteboard: ActionExecutorPasteboard {
             let item = NSPasteboardItem()
             for representation in snapshot.representations {
                 let type = NSPasteboard.PasteboardType(rawValue: representation.type)
-                guard item.setData(representation.data, forType: type) else {
+                guard let data = representation.data,
+                      item.setData(data, forType: type) else {
                     return nil
                 }
             }
@@ -83,27 +105,45 @@ struct SystemActionExecutorClipboard: ActionExecutorClipboard {
         self.pasteboard = pasteboard
     }
 
-    var changeCount: Int { pasteboard.changeCount }
-
     func snapshot() -> ActionExecutorPasteboardSnapshot {
         ActionExecutorPasteboardSnapshot(items: pasteboard.actionExecutorItems())
     }
 
     @discardableResult
-    func replace(with value: String?) -> Bool {
-        let previousChangeCount = pasteboard.changeCount
-        guard pasteboard.clearContents() > previousChangeCount else { return false }
-        if let value {
-            return pasteboard.setString(value, forType: .string)
+    func replace(with value: String?) -> ActionExecutorClipboardMutationResult {
+        let beforeChangeCount = pasteboard.changeCount
+        let afterClearChangeCount = pasteboard.clearContents()
+        guard afterClearChangeCount > beforeChangeCount else {
+            return ActionExecutorClipboardMutationResult(
+                succeeded: false,
+                beforeChangeCount: beforeChangeCount,
+                afterChangeCount: afterClearChangeCount
+            )
         }
-        return true
+        let succeeded: Bool
+        if let value {
+            succeeded = pasteboard.setString(value, forType: .string)
+        } else {
+            succeeded = true
+        }
+        return ActionExecutorClipboardMutationResult(
+            succeeded: succeeded,
+            beforeChangeCount: beforeChangeCount,
+            afterChangeCount: pasteboard.changeCount
+        )
     }
 
     @discardableResult
-    func restore(_ snapshot: ActionExecutorPasteboardSnapshot) -> Bool {
-        let previousChangeCount = pasteboard.changeCount
-        guard pasteboard.clearContents() > previousChangeCount else { return false }
-        return pasteboard.write(snapshot.items)
+    func restore(
+        _ snapshot: ActionExecutorPasteboardSnapshot,
+        expectedChangeCount: Int
+    ) -> ActionExecutorClipboardRestoreResult {
+        guard pasteboard.changeCount == expectedChangeCount else {
+            return .clipboardChanged
+        }
+        guard snapshot.isRestorable else { return .failed }
+        guard pasteboard.clearContents() > expectedChangeCount else { return .failed }
+        return pasteboard.write(snapshot.items) ? .restored : .failed
     }
 }
 
@@ -361,38 +401,49 @@ enum ActionExecutor {
         }
 
         let previous = clipboard.snapshot()
-        guard clipboard.replace(with: text) else {
-            guard clipboard.restore(previous) else {
+        let replacement = clipboard.replace(with: text)
+        guard replacement.succeeded else {
+            guard clipboard.restore(
+                previous,
+                expectedChangeCount: replacement.afterChangeCount
+            ) == .restored else {
                 throw ActionExecutorError.blocked(
                     "Couldn’t update clipboard; couldn’t restore clipboard"
                 )
             }
             throw ActionExecutorError.blocked("Couldn’t update clipboard")
         }
-        let expectedBridgeChangeCount = clipboard.changeCount
         guard eventPoster.postPaste() else {
-            guard clipboard.changeCount == expectedBridgeChangeCount else {
+            switch clipboard.restore(
+                previous,
+                expectedChangeCount: replacement.afterChangeCount
+            ) {
+            case .clipboardChanged:
                 throw ActionExecutorError.blocked(
                     "Couldn’t post paste event; clipboard changed before restore"
                 )
-            }
-            guard clipboard.restore(previous) else {
+            case .failed:
                 throw ActionExecutorError.blocked(
                     "Couldn’t post paste event; couldn’t restore clipboard"
                 )
+            case .restored:
+                throw ActionExecutorError.blocked("Couldn’t post paste event")
             }
-            throw ActionExecutorError.blocked("Couldn’t post paste event")
         }
         scheduleRestore {
-            guard clipboard.changeCount == expectedBridgeChangeCount else {
+            switch clipboard.restore(
+                previous,
+                expectedChangeCount: replacement.afterChangeCount
+            ) {
+            case .clipboardChanged:
                 NSLog("Conduit: Skipping clipboard restore because the clipboard changed after paste")
                 return false
-            }
-            guard clipboard.restore(previous) else {
+            case .failed:
                 NSLog("Conduit: Couldn’t restore clipboard after paste")
                 return false
+            case .restored:
+                return true
             }
-            return true
         }
         return "Pasted \(text.count) characters into \(appName) (clipboard bridge)"
     }

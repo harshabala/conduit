@@ -108,6 +108,53 @@ final class ActionExecutorTests: XCTestCase {
         XCTAssertEqual(clipboard.value, "user value")
     }
 
+    func testClipboardFallbackDoesNotRestoreUserChangeThatArrivedBeforeScheduling() throws {
+        let target = makeTarget()
+        let clipboard = TestClipboard(
+            value: "before",
+            userChangeDuringReplacement: "user value"
+        )
+        var restore: (() -> Bool)?
+
+        _ = try ActionExecutor.performClipboardFallback(
+            text: "inserted",
+            appName: "TextEdit",
+            target: target,
+            clipboard: clipboard,
+            targetActivator: TestTargetActivator { _ in true },
+            eventPoster: TestPasteEventPoster { true },
+            scheduleRestore: { restore = $0 }
+        )
+
+        XCTAssertFalse(restore?() ?? true)
+        XCTAssertEqual(clipboard.value, "user value")
+    }
+
+    func testClipboardFallbackAbortDoesNotRestoreUserChangeBeforeSynchronousRestore() {
+        let target = makeTarget()
+        let clipboard = TestClipboard(
+            value: "before",
+            userChangeDuringReplacement: "user value"
+        )
+
+        XCTAssertThrowsError(try ActionExecutor.performClipboardFallback(
+            text: "inserted",
+            appName: "TextEdit",
+            target: target,
+            clipboard: clipboard,
+            targetActivator: TestTargetActivator { _ in true },
+            eventPoster: TestPasteEventPoster { false },
+            scheduleRestore: { _ in }
+        )) { error in
+            XCTAssertEqual(
+                (error as? ActionExecutorError)?.errorDescription,
+                "Couldn’t post paste event; clipboard changed before restore"
+            )
+        }
+
+        XCTAssertEqual(clipboard.value, "user value")
+    }
+
     func testClipboardFallbackAbortRestoresClipboardWithoutLeavingMutation() {
         let target = makeTarget()
         let clipboard = TestClipboard(value: "before")
@@ -199,7 +246,7 @@ final class ActionExecutorTests: XCTestCase {
         let pasteboard = TestPasteboard(changeCount: 12, clearAdvancesChangeCount: false)
         let clipboard = SystemActionExecutorClipboard(pasteboard: pasteboard)
 
-        XCTAssertFalse(clipboard.replace(with: nil))
+        XCTAssertFalse(clipboard.replace(with: nil).succeeded)
         XCTAssertEqual(pasteboard.events, ["clear"])
     }
 
@@ -224,9 +271,81 @@ final class ActionExecutorTests: XCTestCase {
         let clipboard = SystemActionExecutorClipboard(pasteboard: pasteboard)
 
         XCTAssertEqual(clipboard.snapshot(), original)
-        XCTAssertTrue(clipboard.replace(with: "bridge"))
-        XCTAssertTrue(clipboard.restore(original))
+        let replacement = clipboard.replace(with: "bridge")
+        XCTAssertTrue(replacement.succeeded)
+        XCTAssertEqual(replacement.beforeChangeCount, 12)
+        XCTAssertEqual(replacement.afterChangeCount, 13)
+        XCTAssertEqual(
+            clipboard.restore(original, expectedChangeCount: replacement.afterChangeCount),
+            .restored
+        )
         XCTAssertEqual(pasteboard.items, original.items)
+    }
+
+    func testSystemClipboardSnapshotRetainsMissingRepresentationAndReportsRestoreFailure() {
+        let original = ActionExecutorPasteboardSnapshot(items: [
+            ActionExecutorPasteboardItemSnapshot(representations: [
+                ActionExecutorPasteboardRepresentation(type: "public.file-url", data: nil)
+            ])
+        ])
+        let pasteboard = TestPasteboard(
+            changeCount: 12,
+            clearAdvancesChangeCount: true,
+            items: original.items
+        )
+        let clipboard = SystemActionExecutorClipboard(pasteboard: pasteboard)
+
+        XCTAssertEqual(clipboard.snapshot(), original)
+        XCTAssertFalse(clipboard.snapshot().isRestorable)
+
+        let replacement = clipboard.replace(with: "bridge")
+        XCTAssertEqual(
+            clipboard.restore(original, expectedChangeCount: replacement.afterChangeCount),
+            .failed
+        )
+        XCTAssertEqual(
+            pasteboard.items,
+            [ActionExecutorPasteboardItemSnapshot(representations: [
+                ActionExecutorPasteboardRepresentation(
+                    type: NSPasteboard.PasteboardType.string.rawValue,
+                    data: Data("bridge".utf8)
+                )
+            ])]
+        )
+    }
+
+    func testSystemClipboardRestoreRejectsChangedPasteboardBeforeClearing() {
+        let original = ActionExecutorPasteboardSnapshot(items: [
+            ActionExecutorPasteboardItemSnapshot(representations: [
+                ActionExecutorPasteboardRepresentation(
+                    type: NSPasteboard.PasteboardType.string.rawValue,
+                    data: Data("before".utf8)
+                )
+            ])
+        ])
+        let pasteboard = TestPasteboard(
+            changeCount: 12,
+            clearAdvancesChangeCount: true,
+            items: original.items
+        )
+        let clipboard = SystemActionExecutorClipboard(pasteboard: pasteboard)
+        let replacement = clipboard.replace(with: "bridge")
+        pasteboard.simulateUserChange(to: "user value")
+
+        XCTAssertEqual(
+            clipboard.restore(original, expectedChangeCount: replacement.afterChangeCount),
+            .clipboardChanged
+        )
+        XCTAssertEqual(
+            pasteboard.items,
+            [ActionExecutorPasteboardItemSnapshot(representations: [
+                ActionExecutorPasteboardRepresentation(
+                    type: NSPasteboard.PasteboardType.string.rawValue,
+                    data: Data("user value".utf8)
+                )
+            ])]
+        )
+        XCTAssertEqual(pasteboard.events, ["clear", "set:bridge"])
     }
 
     private func makeTarget() -> FocusedAppTarget {
@@ -252,17 +371,20 @@ private final class TestClipboard: ActionExecutorClipboard {
     var events: [String] = []
     private var replacementAttempt = 0
     private let failedReplacementAttempts: Set<Int>
+    private let userChangeDuringReplacement: String?
     private var snapshotValue: ActionExecutorPasteboardSnapshot
 
     init(
         value: String?,
         failedReplacementAttempts: Set<Int> = [],
         changeCount: Int = 0,
+        userChangeDuringReplacement: String? = nil,
         snapshot: ActionExecutorPasteboardSnapshot? = nil
     ) {
         self.value = value
         self.changeCount = changeCount
         self.failedReplacementAttempts = failedReplacementAttempts
+        self.userChangeDuringReplacement = userChangeDuringReplacement
         self.snapshotValue = snapshot ?? Self.snapshot(for: value)
     }
 
@@ -271,31 +393,51 @@ private final class TestClipboard: ActionExecutorClipboard {
     }
 
     @discardableResult
-    func replace(with value: String?) -> Bool {
+    func replace(with value: String?) -> ActionExecutorClipboardMutationResult {
         replacementAttempt += 1
         guard !failedReplacementAttempts.contains(replacementAttempt) else {
             events.append("clipboard-failed:\(value ?? "nil")")
-            return false
+            return ActionExecutorClipboardMutationResult(
+                succeeded: false,
+                beforeChangeCount: changeCount,
+                afterChangeCount: changeCount
+            )
         }
+        let beforeChangeCount = changeCount
         self.value = value
         snapshotValue = Self.snapshot(for: value)
         changeCount += 1
+        let afterChangeCount = changeCount
         events.append("clipboard:\(value ?? "nil")")
-        return true
+        if let userChangeDuringReplacement {
+            simulateUserChange(to: userChangeDuringReplacement)
+        }
+        return ActionExecutorClipboardMutationResult(
+            succeeded: true,
+            beforeChangeCount: beforeChangeCount,
+            afterChangeCount: afterChangeCount
+        )
     }
 
     @discardableResult
-    func restore(_ snapshot: ActionExecutorPasteboardSnapshot) -> Bool {
+    func restore(
+        _ snapshot: ActionExecutorPasteboardSnapshot,
+        expectedChangeCount: Int
+    ) -> ActionExecutorClipboardRestoreResult {
+        guard changeCount == expectedChangeCount else {
+            events.append("clipboard-restore-skipped")
+            return .clipboardChanged
+        }
         replacementAttempt += 1
         guard !failedReplacementAttempts.contains(replacementAttempt) else {
             events.append("clipboard-restore-failed")
-            return false
+            return .failed
         }
         snapshotValue = snapshot
         value = Self.stringValue(from: snapshot)
         changeCount += 1
         events.append("clipboard:\(value ?? "nil")")
-        return true
+        return .restored
     }
 
     func simulateUserChange(to value: String?) {
@@ -375,6 +517,18 @@ private final class TestPasteboard: ActionExecutorPasteboard {
         self.items = items
         events.append("write:\(items.count)")
         return true
+    }
+
+    func simulateUserChange(to value: String) {
+        items = [
+            ActionExecutorPasteboardItemSnapshot(representations: [
+                ActionExecutorPasteboardRepresentation(
+                    type: NSPasteboard.PasteboardType.string.rawValue,
+                    data: Data(value.utf8)
+                )
+            ])
+        ]
+        changeCount += 1
     }
 }
 
