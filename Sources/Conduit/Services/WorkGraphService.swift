@@ -88,12 +88,34 @@ final class WorkGraphService {
         )
     }
 
-    func persist(on model: AppModel) {
-        guard !model.localStatePersistenceBlocked else { return }
-        store.saveObjectives(model.objectives)
-        store.saveSessions(model.sessions)
-        // Single write site for active-objective default.
+    @discardableResult
+    func persist(on model: AppModel) -> Bool {
+        guard !model.localStatePersistenceBlocked else { return false }
+
+        switch store.saveObjectives(model.objectives) {
+        case .success:
+            break
+        case let .failure(error):
+            surfacePersistenceFailure(error, on: model)
+            return false
+        }
+
+        switch store.saveSessions(model.sessions) {
+        case .success:
+            break
+        case let .failure(error):
+            surfacePersistenceFailure(error, on: model)
+            return false
+        }
+
+        // Single write site for active-objective default, after both collections persist.
         defaults.set(model.activeObjectiveID, forKey: activeObjectiveKey)
+        model.clearLocalStatePersistenceError()
+        return true
+    }
+
+    private func surfacePersistenceFailure(_ error: ObjectiveStoreError, on model: AppModel) {
+        model.surfaceLocalStatePersistenceFailure(error)
     }
 
     /// Resolve active objective, apply mutation, bump plan revision, persist.
@@ -113,9 +135,10 @@ final class WorkGraphService {
         obj.plan.markFirstInProgress()
         model.objectives.insert(obj, at: 0)
         resumeObjective(on: model, id: obj.id, persist: false)
+        guard persist(on: model) else { return nil }
         model.newObjectiveTitle = ""
         model.newObjectiveOutcome = ""
-        persist(on: model)
+        model.actionFeedback = "Objective: \(obj.title)"
         return obj
     }
 
@@ -128,9 +151,9 @@ final class WorkGraphService {
         }
         linkSessionToObjective(on: model, objectiveID: id, persist: false)
         if persist {
-            self.persist(on: model)
+            guard self.persist(on: model) else { return }
+            model.actionFeedback = "Objective: \(model.objectives[idx].title)"
         }
-        model.actionFeedback = "Objective: \(model.objectives[idx].title)"
     }
 
     func completeActiveObjective(on model: AppModel) {

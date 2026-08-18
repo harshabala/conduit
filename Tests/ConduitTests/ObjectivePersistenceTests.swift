@@ -151,6 +151,24 @@ final class ObjectivePersistenceTests: XCTestCase {
         XCTAssertEqual(store.saveSessionsCallCount, 1)
     }
 
+    func testObjectiveSaveFailureDoesNotUpdateActiveDefaultOrClaimSuccess() {
+        let defaults = makeDefaults()
+        let previousActiveID = "previous-objective"
+        defaults.set(previousActiveID, forKey: WorkGraphService().activeObjectiveKey)
+        let store = InMemoryObjectiveStore(objectiveSaveShouldFail: true)
+        let model = makeModel(store: store, defaults: defaults)
+
+        let objective = model.createObjective(title: "Cannot save this objective")
+
+        XCTAssertNil(objective)
+        XCTAssertEqual(
+            defaults.string(forKey: model.workGraph.activeObjectiveKey),
+            previousActiveID
+        )
+        XCTAssertTrue(model.actionFeedback?.localizedCaseInsensitiveContains("save") == true)
+        XCTAssertNotNil(model.localStateLoadError)
+    }
+
     func testActionStoreTreatsMissingAuditAsEmptyButReportsMalformedAudit() throws {
         let root = makeTemporaryDirectory()
         let store = ActionStore(rootURL: root)
@@ -473,6 +491,7 @@ private enum TestPersistenceError: Error {
 private final class InMemoryObjectiveStore: ObjectiveStoreProtocol {
     var objectives: [Objective] = []
     var sessions: [WorkSessionRecord] = []
+    private let objectiveSaveShouldFail: Bool
     private(set) var saveObjectivesCallCount = 0
     private(set) var saveSessionsCallCount = 0
     private var objectiveLoadResult: Result<[Objective], ObjectiveStoreError>?
@@ -480,30 +499,39 @@ private final class InMemoryObjectiveStore: ObjectiveStoreProtocol {
 
     init(
         objectiveLoadResult: Result<[Objective], ObjectiveStoreError>? = nil,
-        sessionLoadResult: Result<[WorkSessionRecord], ObjectiveStoreError>? = nil
+        sessionLoadResult: Result<[WorkSessionRecord], ObjectiveStoreError>? = nil,
+        objectiveSaveShouldFail: Bool = false
     ) {
         self.objectiveLoadResult = objectiveLoadResult
         self.sessionLoadResult = sessionLoadResult
+        self.objectiveSaveShouldFail = objectiveSaveShouldFail
     }
 
     func loadObjectives() -> Result<[Objective], ObjectiveStoreError> {
         objectiveLoadResult ?? .success(objectives)
     }
 
-    func saveObjectives(_ items: [Objective]) {
+    @discardableResult
+    func saveObjectives(_ items: [Objective]) -> Result<Void, ObjectiveStoreError> {
         saveObjectivesCallCount += 1
+        if objectiveSaveShouldFail {
+            return .failure(.writeFailed(collection: .objectives, underlying: TestPersistenceError.expected))
+        }
         objectives = items
         objectiveLoadResult = nil
+        return .success(())
     }
 
     func loadSessions() -> Result<[WorkSessionRecord], ObjectiveStoreError> {
         sessionLoadResult ?? .success(sessions)
     }
 
-    func saveSessions(_ items: [WorkSessionRecord]) {
+    @discardableResult
+    func saveSessions(_ items: [WorkSessionRecord]) -> Result<Void, ObjectiveStoreError> {
         saveSessionsCallCount += 1
         sessions = items
         sessionLoadResult = nil
+        return .success(())
     }
 }
 

@@ -293,8 +293,18 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func persistObjectivesAndSessions() {
+    @discardableResult
+    func persistObjectivesAndSessions() -> Bool {
         workGraph.persist(on: self)
+    }
+
+    func surfaceLocalStatePersistenceFailure(_ error: ObjectiveStoreError) {
+        localStateLoadError = WorkGraphLoadError(failures: [error])
+        actionFeedback = "Couldn’t save local work state: \(error.localizedDescription)"
+    }
+
+    func clearLocalStatePersistenceError() {
+        localStateLoadError = nil
     }
 
     func persistActionAudit() {

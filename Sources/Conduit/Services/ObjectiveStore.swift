@@ -20,6 +20,8 @@ enum ObjectiveStoreError: Error, LocalizedError {
     )
     case readFailed(collection: ObjectiveStoreCollection, underlying: any Error)
     case decodeFailed(collection: ObjectiveStoreCollection, underlying: any Error)
+    case encodingFailed(collection: ObjectiveStoreCollection, underlying: any Error)
+    case writeFailed(collection: ObjectiveStoreCollection, underlying: any Error)
 
     var collection: ObjectiveStoreCollection {
         switch self {
@@ -28,6 +30,10 @@ enum ObjectiveStoreError: Error, LocalizedError {
         case let .readFailed(collection, _):
             return collection
         case let .decodeFailed(collection, _):
+            return collection
+        case let .encodingFailed(collection, _):
+            return collection
+        case let .writeFailed(collection, _):
             return collection
         }
     }
@@ -41,15 +47,21 @@ enum ObjectiveStoreError: Error, LocalizedError {
             return "Couldn’t read " + collection.filename + ": " + underlying.localizedDescription
         case let .decodeFailed(collection, underlying):
             return "Couldn’t decode " + collection.filename + ": " + underlying.localizedDescription
+        case let .encodingFailed(collection, underlying):
+            return "Couldn’t encode " + collection.filename + ": " + underlying.localizedDescription
+        case let .writeFailed(collection, underlying):
+            return "Couldn’t save " + collection.filename + ": " + underlying.localizedDescription
         }
     }
 }
 
 protocol ObjectiveStoreProtocol {
     func loadObjectives() -> Result<[Objective], ObjectiveStoreError>
-    func saveObjectives(_ items: [Objective])
+    @discardableResult
+    func saveObjectives(_ items: [Objective]) -> Result<Void, ObjectiveStoreError>
     func loadSessions() -> Result<[WorkSessionRecord], ObjectiveStoreError>
-    func saveSessions(_ items: [WorkSessionRecord])
+    @discardableResult
+    func saveSessions(_ items: [WorkSessionRecord]) -> Result<Void, ObjectiveStoreError>
 }
 
 /// JSON persistence for objectives and sessions under Application Support.
@@ -62,16 +74,18 @@ final class ObjectiveStore: ObjectiveStoreProtocol {
         load(collection: .objectives)
     }
 
-    func saveObjectives(_ items: [Objective]) {
-        AppSupportJSON.save(items, filename: ObjectiveStoreCollection.objectives.filename)
+    @discardableResult
+    func saveObjectives(_ items: [Objective]) -> Result<Void, ObjectiveStoreError> {
+        save(items, collection: .objectives)
     }
 
     func loadSessions() -> Result<[WorkSessionRecord], ObjectiveStoreError> {
         load(collection: .sessions)
     }
 
-    func saveSessions(_ items: [WorkSessionRecord]) {
-        AppSupportJSON.save(items, filename: ObjectiveStoreCollection.sessions.filename)
+    @discardableResult
+    func saveSessions(_ items: [WorkSessionRecord]) -> Result<Void, ObjectiveStoreError> {
+        save(items, collection: .sessions)
     }
 
     private func load<T: Decodable>(
@@ -94,6 +108,31 @@ final class ObjectiveStore: ObjectiveStoreProtocol {
                 return .failure(.readFailed(collection: collection, underlying: underlying))
             case let .decodeFailed(_, underlying):
                 return .failure(.decodeFailed(collection: collection, underlying: underlying))
+            }
+        }
+    }
+
+    private func save<T: Encodable>(
+        _ value: T,
+        collection: ObjectiveStoreCollection
+    ) -> Result<Void, ObjectiveStoreError> {
+        switch AppSupportJSON.save(value, filename: collection.filename) {
+        case .success:
+            return .success(())
+        case let .failure(error):
+            switch error {
+            case let .directoryCreationFailed(directory, underlying):
+                return .failure(
+                    .directoryCreationFailed(
+                        collection: collection,
+                        directory: directory,
+                        underlying: underlying
+                    )
+                )
+            case let .encodingFailed(_, underlying):
+                return .failure(.encodingFailed(collection: collection, underlying: underlying))
+            case let .writeFailed(_, underlying):
+                return .failure(.writeFailed(collection: collection, underlying: underlying))
             }
         }
     }
