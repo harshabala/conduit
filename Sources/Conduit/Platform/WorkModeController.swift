@@ -10,9 +10,9 @@ final class WorkModeController: ObservableObject {
     @Published private(set) var accessibilityRecoveryAvailable = false
 
     private var lifecycle = WorkModeLifecycle()
-    private var transitionID = 0
 
     var hasPendingTransition: Bool { lifecycle.hasPendingTransition }
+    var transitionGate: WorkModeTransitionGate { lifecycle.transitionGate }
 
     func enter(workBundleID: String, conduitPanel: NSPanel?) {
         lastError = nil
@@ -30,7 +30,7 @@ final class WorkModeController: ObservableObject {
             return
         }
 
-        lifecycle.begin(conduitFrame: conduitPanel?.frame)
+        let currentTransition = lifecycle.begin(conduitFrame: conduitPanel?.frame)
 
         // A switch starts by putting the previous target back exactly where it
         // was. The old snapshot remains in the ledger for the eventual exit.
@@ -52,15 +52,13 @@ final class WorkModeController: ObservableObject {
 
         isActive = false
         workAppBundleID = nil
-        let currentTransition = nextTransitionID()
         let config = NSWorkspace.OpenConfiguration()
         config.activates = true
 
         NSWorkspace.shared.openApplication(at: url, configuration: config) { [weak self] app, error in
             DispatchQueue.main.async {
                 guard let self,
-                      self.transitionID == currentTransition,
-                      self.lifecycle.hasPendingTransition else { return }
+                      self.lifecycle.canCommit(currentTransition) else { return }
                 guard error == nil, let app else {
                     self.failTransition(
                         error?.localizedDescription ?? "Couldn’t launch \(workBundleID)",
@@ -107,6 +105,7 @@ final class WorkModeController: ObservableObject {
                 }
 
                 guard self.lifecycle.commit(
+                    token: currentTransition,
                     target: workBundleID,
                     launchSucceeded: true,
                     resizeSucceeded: true
@@ -133,32 +132,17 @@ final class WorkModeController: ObservableObject {
     }
 
     func exit(conduitPanel: NSPanel?) {
-        transitionID += 1
         let plan = lifecycle.exit()
-
-        // Restore every target changed during this Work Mode session, not just
-        // the currently selected app. A failed restore must not prevent later
-        // snapshots from being attempted.
-        for window in plan.windows {
-            _ = Self.setFrontWindowFrame(
-                pid: pid_t(window.processID),
-                frame: window.frame,
-                screenFrame: NSScreen.main?.frame ?? .zero
-            )
-        }
+        let result = restore(plan)
         if let panel = conduitPanel, let frame = plan.conduitFrame {
             Self.setPanelFrame(panel, frame: frame)
         }
 
-        isActive = false
-        workAppBundleID = nil
-        lastError = nil
-        accessibilityRecoveryAvailable = false
-    }
-
-    private func nextTransitionID() -> Int {
-        transitionID += 1
-        return transitionID
+        applyRestoreResult(
+            result,
+            failureMessage: nil,
+            needsAccessibilityRecovery: false
+        )
     }
 
     private func failTransition(
@@ -167,20 +151,49 @@ final class WorkModeController: ObservableObject {
         needsAccessibilityRecovery: Bool = false
     ) {
         let plan = lifecycle.exit()
-        for window in plan.windows {
-            _ = Self.setFrontWindowFrame(
+        let result = restore(plan)
+        if let panel = conduitPanel, let frame = plan.conduitFrame {
+            Self.setPanelFrame(panel, frame: frame)
+        }
+        applyRestoreResult(
+            result,
+            failureMessage: message,
+            needsAccessibilityRecovery: needsAccessibilityRecovery
+        )
+    }
+
+    private func restore(_ plan: WorkModeRestorePlan) -> WorkModeRestoreResult {
+        let failedWindows = plan.windows.filter { window in
+            !Self.setFrontWindowFrame(
                 pid: pid_t(window.processID),
                 frame: window.frame,
                 screenFrame: NSScreen.main?.frame ?? .zero
             )
         }
-        if let panel = conduitPanel, let frame = plan.conduitFrame {
-            Self.setPanelFrame(panel, frame: frame)
+        return lifecycle.finishRestore(plan: plan, failedWindows: failedWindows)
+    }
+
+    private func applyRestoreResult(
+        _ result: WorkModeRestoreResult,
+        failureMessage: String?,
+        needsAccessibilityRecovery: Bool
+    ) {
+        guard result.hasFailures else {
+            isActive = false
+            workAppBundleID = nil
+            lastError = failureMessage
+            accessibilityRecoveryAvailable = needsAccessibilityRecovery
+            return
         }
-        isActive = false
-        workAppBundleID = nil
-        lastError = message
-        accessibilityRecoveryAvailable = needsAccessibilityRecovery
+
+        isActive = true
+        workAppBundleID = lifecycle.activeTarget
+        let targets = result.failedWindows.map(\.target).joined(separator: ", ")
+        let restoreMessage = "Couldn’t restore Work Mode window(s): \(targets)"
+        lastError = [failureMessage, restoreMessage]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+        accessibilityRecoveryAvailable = true
     }
 
     private static func workFrame(on screen: NSScreen) -> CGRect {

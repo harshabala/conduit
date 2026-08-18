@@ -8,9 +8,66 @@ struct WorkModeWindowSnapshot: Equatable {
     let frame: CGRect
 }
 
+struct WorkModeTransitionToken: Equatable {
+    fileprivate let generation: UInt64
+}
+
+/// AppKit-independent invalidation boundary shared by Work Mode and the rail.
+final class WorkModeTransitionGate {
+    private var generation: UInt64 = 0
+
+    func begin() -> WorkModeTransitionToken {
+        generation &+= 1
+        return WorkModeTransitionToken(generation: generation)
+    }
+
+    func invalidate() {
+        generation &+= 1
+    }
+
+    func isCurrent(_ token: WorkModeTransitionToken) -> Bool {
+        token.generation == generation
+    }
+}
+
+/// Pure lifecycle hook used by rail hide and close paths before AppKit work.
+struct RailPanelLifecycle {
+    private let transitionGate: WorkModeTransitionGate
+
+    init(transitionGate: WorkModeTransitionGate) {
+        self.transitionGate = transitionGate
+    }
+
+    func hide() {
+        transitionGate.invalidate()
+    }
+
+    func close() {
+        hide()
+    }
+}
+
 struct WorkModeRestorePlan: Equatable {
     let conduitFrame: CGRect?
     let windows: [WorkModeWindowSnapshot]
+    let activeTarget: String?
+
+    init(
+        conduitFrame: CGRect?,
+        windows: [WorkModeWindowSnapshot],
+        activeTarget: String? = nil
+    ) {
+        self.conduitFrame = conduitFrame
+        self.windows = windows
+        self.activeTarget = activeTarget
+    }
+}
+
+struct WorkModeRestoreResult: Equatable {
+    let restoredWindows: [WorkModeWindowSnapshot]
+    let failedWindows: [WorkModeWindowSnapshot]
+
+    var hasFailures: Bool { !failedWindows.isEmpty }
 }
 
 /// AppKit-independent state for Work Mode's all-or-nothing lifecycle.
@@ -18,15 +75,28 @@ struct WorkModeLifecycle {
     private(set) var conduitFrame: CGRect?
     private(set) var originalWindows: [String: WorkModeWindowSnapshot] = [:]
     private(set) var activeTarget: String?
-    private(set) var hasPendingTransition = false
+    private(set) var pendingTransition: WorkModeTransitionToken?
+    let transitionGate: WorkModeTransitionGate
+
+    init(transitionGate: WorkModeTransitionGate = WorkModeTransitionGate()) {
+        self.transitionGate = transitionGate
+    }
 
     var isActive: Bool { activeTarget != nil }
+    var hasPendingTransition: Bool { pendingTransition != nil }
 
-    mutating func begin(conduitFrame: CGRect?) {
-        hasPendingTransition = true
+    func canCommit(_ token: WorkModeTransitionToken) -> Bool {
+        pendingTransition == token && transitionGate.isCurrent(token)
+    }
+
+    @discardableResult
+    mutating func begin(conduitFrame: CGRect?) -> WorkModeTransitionToken {
+        let token = transitionGate.begin()
+        pendingTransition = token
         if self.conduitFrame == nil {
             self.conduitFrame = conduitFrame
         }
+        return token
     }
 
     mutating func captureOriginalWindow(target: String, processID: Int32, frame: CGRect) {
@@ -44,30 +114,75 @@ struct WorkModeLifecycle {
 
     @discardableResult
     mutating func commit(
+        token: WorkModeTransitionToken,
         target: String,
         launchSucceeded: Bool,
         resizeSucceeded: Bool
     ) -> Bool {
-        guard hasPendingTransition, launchSucceeded && resizeSucceeded else {
-            hasPendingTransition = false
+        guard canCommit(token) else {
+            return false
+        }
+        guard launchSucceeded && resizeSucceeded else {
+            pendingTransition = nil
             activeTarget = nil
             return false
         }
-        hasPendingTransition = false
+        pendingTransition = nil
         activeTarget = target
         return true
     }
 
+    @discardableResult
+    mutating func commit(
+        target: String,
+        launchSucceeded: Bool,
+        resizeSucceeded: Bool
+    ) -> Bool {
+        guard let token = pendingTransition else { return false }
+        return commit(
+            token: token,
+            target: target,
+            launchSucceeded: launchSucceeded,
+            resizeSucceeded: resizeSucceeded
+        )
+    }
+
     mutating func exit() -> WorkModeRestorePlan {
-        hasPendingTransition = false
+        transitionGate.invalidate()
         let plan = WorkModeRestorePlan(
             conduitFrame: conduitFrame,
-            windows: originalWindows.values.sorted { $0.target < $1.target }
+            windows: originalWindows.values.sorted { $0.target < $1.target },
+            activeTarget: activeTarget
         )
+        pendingTransition = nil
         conduitFrame = nil
         originalWindows.removeAll()
         activeTarget = nil
         return plan
+    }
+
+    mutating func finishRestore(
+        plan: WorkModeRestorePlan,
+        failedWindows: [WorkModeWindowSnapshot]
+    ) -> WorkModeRestoreResult {
+        let failedTargets = Set(failedWindows.map(\.target))
+        let failed = plan.windows.filter { failedTargets.contains($0.target) }
+        let restored = plan.windows.filter { !failedTargets.contains($0.target) }
+
+        guard !failed.isEmpty else {
+            return WorkModeRestoreResult(
+                restoredWindows: restored,
+                failedWindows: []
+            )
+        }
+
+        originalWindows = Dictionary(uniqueKeysWithValues: failed.map { ($0.target, $0) })
+        conduitFrame = plan.conduitFrame
+        activeTarget = plan.activeTarget ?? failed.first?.target
+        return WorkModeRestoreResult(
+            restoredWindows: restored,
+            failedWindows: failed
+        )
     }
 }
 

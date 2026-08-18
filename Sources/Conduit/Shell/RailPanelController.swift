@@ -34,6 +34,7 @@ final class RailPanelController {
     private let runtime: RuntimeManager
     private let focusSensor: FocusSensor
     private let workMode: WorkModeController
+    private let lifecycle: RailPanelLifecycle
 
     init(
         appModel: AppModel,
@@ -45,6 +46,7 @@ final class RailPanelController {
         self.runtime = runtime
         self.focusSensor = focusSensor
         self.workMode = workMode
+        self.lifecycle = RailPanelLifecycle(transitionGate: workMode.transitionGate)
     }
 
     var isVisible: Bool {
@@ -65,6 +67,16 @@ final class RailPanelController {
     func hide() {
         // Hiding is a global Work Mode exit path; title-bar close and the
         // yellow button both route here as well.
+        lifecycle.hide()
+        finishHide()
+    }
+
+    func close() {
+        lifecycle.close()
+        finishHide()
+    }
+
+    private func finishHide() {
         if workMode.isActive || workMode.hasPendingTransition {
             workMode.exit(conduitPanel: panel)
         }
@@ -114,7 +126,7 @@ final class RailPanelController {
             self?.hide()
         }
         panel.onCloseRequest = { [weak self] in
-            self?.hide()
+            self?.close()
         }
 
         // Ensure traffic lights (close / minimize / zoom) are visible and enabled

@@ -2,6 +2,67 @@ import AppKit
 import ApplicationServices
 import Foundation
 
+protocol ActionExecutorClipboard {
+    func string() -> String?
+    func replace(with value: String?)
+}
+
+protocol ActionExecutorTargetActivator {
+    func activate(processID: Int32) -> Bool
+}
+
+protocol ActionExecutorPasteEventPoster {
+    func postPaste() -> Bool
+}
+
+private struct SystemActionExecutorClipboard: ActionExecutorClipboard {
+    private let pasteboard = NSPasteboard.general
+
+    func string() -> String? {
+        pasteboard.string(forType: .string)
+    }
+
+    func replace(with value: String?) {
+        pasteboard.clearContents()
+        if let value {
+            pasteboard.setString(value, forType: .string)
+        }
+    }
+}
+
+private struct RunningApplicationTargetActivator: ActionExecutorTargetActivator {
+    func activate(processID: Int32) -> Bool {
+        guard let app = NSRunningApplication(processIdentifier: pid_t(processID)),
+              !app.isTerminated else {
+            return false
+        }
+        return app.activate()
+    }
+}
+
+private struct CGEventPasteEventPoster: ActionExecutorPasteEventPoster {
+    func postPaste() -> Bool {
+        let source = CGEventSource(stateID: .hidSystemState)
+        guard let keyVDown = CGEvent(
+            keyboardEventSource: source,
+            virtualKey: 0x09,
+            keyDown: true
+        ),
+        let keyVUp = CGEvent(
+            keyboardEventSource: source,
+            virtualKey: 0x09,
+            keyDown: false
+        ) else {
+            return false
+        }
+        keyVDown.flags = .maskCommand
+        keyVUp.flags = .maskCommand
+        keyVDown.post(tap: .cghidEventTap)
+        keyVUp.post(tap: .cghidEventTap)
+        return true
+    }
+}
+
 enum ActionExecutorError: LocalizedError {
     case invalidPayload
     case appNotFound(String)
@@ -185,31 +246,47 @@ enum ActionExecutor {
                   target,
                   runningBundleID: app.bundleIdentifier,
                   isTerminated: app.isTerminated
-              ),
-              app.activate() else {
+              ) else {
             throw ActionExecutorError.capturedTargetUnavailable(
                 "The captured target could not be focused — focus Notes or TextEdit and try again"
             )
         }
 
-        let pb = NSPasteboard.general
-        let previous = pb.string(forType: .string)
-        pb.clearContents()
-        pb.setString(text, forType: .string)
-        // Post Cmd+V — requires Accessibility for synthetic events in some macOS versions
-        let src = CGEventSource(stateID: .hidSystemState)
-        let keyVDown = CGEvent(keyboardEventSource: src, virtualKey: 0x09, keyDown: true)
-        let keyVUp = CGEvent(keyboardEventSource: src, virtualKey: 0x09, keyDown: false)
-        keyVDown?.flags = .maskCommand
-        keyVUp?.flags = .maskCommand
-        keyVDown?.post(tap: .cghidEventTap)
-        keyVUp?.post(tap: .cghidEventTap)
-        // Restore clipboard after short delay on main
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-            if let previous {
-                pb.clearContents()
-                pb.setString(previous, forType: .string)
-            }
+        return try performClipboardFallback(
+            text: text,
+            appName: appName,
+            target: target,
+            clipboard: SystemActionExecutorClipboard(),
+            targetActivator: RunningApplicationTargetActivator(),
+            eventPoster: CGEventPasteEventPoster()
+        )
+    }
+
+    static func performClipboardFallback(
+        text: String,
+        appName: String,
+        target: FocusedAppTarget,
+        clipboard: ActionExecutorClipboard,
+        targetActivator: ActionExecutorTargetActivator,
+        eventPoster: ActionExecutorPasteEventPoster,
+        scheduleRestore: @escaping (@escaping () -> Void) -> Void = { restore in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: restore)
+        }
+    ) throws -> String {
+        guard targetActivator.activate(processID: target.processID) else {
+            throw ActionExecutorError.capturedTargetUnavailable(
+                "The captured target could not be focused — focus Notes or TextEdit and try again"
+            )
+        }
+
+        let previous = clipboard.string()
+        clipboard.replace(with: text)
+        guard eventPoster.postPaste() else {
+            clipboard.replace(with: previous)
+            throw ActionExecutorError.blocked("Couldn’t post paste event")
+        }
+        scheduleRestore {
+            clipboard.replace(with: previous)
         }
         return "Pasted \(text.count) characters into \(appName) (clipboard bridge)"
     }

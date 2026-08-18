@@ -69,6 +69,93 @@ final class WorkModeLifecycleTests: XCTestCase {
         XCTAssertNil(lifecycle.activeTarget)
     }
 
+    func testFailedRestoresRemainBookkeptForRetryAndKeepLifecycleActive() {
+        var lifecycle = WorkModeLifecycle()
+        let conduitFrame = CGRect(x: 10, y: 10, width: 400, height: 700)
+        let finder = WorkModeWindowSnapshot(
+            target: "com.apple.finder",
+            processID: 101,
+            frame: CGRect(x: 500, y: 40, width: 800, height: 860)
+        )
+        let safari = WorkModeWindowSnapshot(
+            target: "com.apple.Safari",
+            processID: 202,
+            frame: CGRect(x: 540, y: 50, width: 760, height: 820)
+        )
+
+        lifecycle.begin(conduitFrame: conduitFrame)
+        lifecycle.captureOriginalWindow(
+            target: finder.target,
+            processID: finder.processID,
+            frame: finder.frame
+        )
+        lifecycle.captureOriginalWindow(
+            target: safari.target,
+            processID: safari.processID,
+            frame: safari.frame
+        )
+        XCTAssertTrue(lifecycle.commit(
+            target: safari.target,
+            launchSucceeded: true,
+            resizeSucceeded: true
+        ))
+
+        let plan = lifecycle.exit()
+        let result = lifecycle.finishRestore(plan: plan, failedWindows: [safari])
+
+        XCTAssertEqual(result.restoredWindows, [finder])
+        XCTAssertEqual(result.failedWindows, [safari])
+        XCTAssertTrue(lifecycle.isActive)
+        XCTAssertEqual(lifecycle.activeTarget, safari.target)
+        XCTAssertEqual(lifecycle.conduitFrame, conduitFrame)
+        XCTAssertEqual(lifecycle.originalWindow(for: safari.target), safari)
+
+        let retryPlan = lifecycle.exit()
+        let retryResult = lifecycle.finishRestore(plan: retryPlan, failedWindows: [])
+
+        XCTAssertEqual(retryResult.restoredWindows, [safari])
+        XCTAssertTrue(retryResult.failedWindows.isEmpty)
+        XCTAssertFalse(lifecycle.isActive)
+        XCTAssertNil(lifecycle.activeTarget)
+        XCTAssertNil(lifecycle.conduitFrame)
+    }
+
+    func testRailHideInvalidatesPendingTransitionBeforeCommitOrResize() {
+        let gate = WorkModeTransitionGate()
+        var lifecycle = WorkModeLifecycle(transitionGate: gate)
+        let rail = RailPanelLifecycle(transitionGate: gate)
+        let token = lifecycle.begin(conduitFrame: nil)
+
+        rail.hide()
+
+        XCTAssertFalse(gate.isCurrent(token))
+        XCTAssertFalse(lifecycle.commit(
+            token: token,
+            target: "com.apple.Safari",
+            launchSucceeded: true,
+            resizeSucceeded: true
+        ))
+        XCTAssertFalse(lifecycle.isActive)
+    }
+
+    func testRailCloseInvalidatesPendingTransitionBeforeCommitOrResize() {
+        let gate = WorkModeTransitionGate()
+        var lifecycle = WorkModeLifecycle(transitionGate: gate)
+        let rail = RailPanelLifecycle(transitionGate: gate)
+        let token = lifecycle.begin(conduitFrame: nil)
+
+        rail.close()
+
+        XCTAssertFalse(gate.isCurrent(token))
+        XCTAssertFalse(lifecycle.commit(
+            token: token,
+            target: "com.apple.Safari",
+            launchSucceeded: true,
+            resizeSucceeded: true
+        ))
+        XCTAssertFalse(lifecycle.isActive)
+    }
+
     func testExitRestoresEveryChangedTargetAfterSwitching() {
         var lifecycle = WorkModeLifecycle()
         lifecycle.begin(conduitFrame: CGRect(x: 10, y: 10, width: 400, height: 700))
