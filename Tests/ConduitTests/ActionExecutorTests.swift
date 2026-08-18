@@ -170,6 +170,14 @@ final class ActionExecutorTests: XCTestCase {
         XCTAssertEqual(clipboard.value, "inserted")
     }
 
+    func testSystemClipboardReportsClearFailureWhenRestoringNil() {
+        let pasteboard = TestPasteboard(clearResult: 0)
+        let clipboard = SystemActionExecutorClipboard(pasteboard: pasteboard)
+
+        XCTAssertFalse(clipboard.replace(with: nil))
+        XCTAssertEqual(pasteboard.events, ["clear"])
+    }
+
     private func makeTarget() -> FocusedAppTarget {
         FocusedAppTarget(
             context: FocusedAppContext(
@@ -211,6 +219,31 @@ private final class TestClipboard: ActionExecutorClipboard {
         }
         self.value = value
         events.append("clipboard:\(value ?? "nil")")
+        return true
+    }
+}
+
+private final class TestPasteboard: ActionExecutorPasteboard {
+    let clearResult: Int
+    var events: [String] = []
+
+    init(clearResult: Int) {
+        self.clearResult = clearResult
+    }
+
+    func string(forType: NSPasteboard.PasteboardType) -> String? {
+        nil
+    }
+
+    @discardableResult
+    func clearContents() -> Int {
+        events.append("clear")
+        return clearResult
+    }
+
+    @discardableResult
+    func setString(_ string: String, forType: NSPasteboard.PasteboardType) -> Bool {
+        events.append("set:\(string)")
         return true
     }
 }

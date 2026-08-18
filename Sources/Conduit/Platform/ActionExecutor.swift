@@ -8,6 +8,16 @@ protocol ActionExecutorClipboard {
     func replace(with value: String?) -> Bool
 }
 
+protocol ActionExecutorPasteboard {
+    func string(forType type: NSPasteboard.PasteboardType) -> String?
+    @discardableResult
+    func clearContents() -> Int
+    @discardableResult
+    func setString(_ string: String, forType type: NSPasteboard.PasteboardType) -> Bool
+}
+
+extension NSPasteboard: ActionExecutorPasteboard {}
+
 protocol ActionExecutorTargetActivator {
     func activate(processID: Int32) -> Bool
 }
@@ -16,8 +26,12 @@ protocol ActionExecutorPasteEventPoster {
     func postPaste() -> Bool
 }
 
-private struct SystemActionExecutorClipboard: ActionExecutorClipboard {
-    private let pasteboard = NSPasteboard.general
+struct SystemActionExecutorClipboard: ActionExecutorClipboard {
+    private let pasteboard: ActionExecutorPasteboard
+
+    init(pasteboard: ActionExecutorPasteboard = NSPasteboard.general) {
+        self.pasteboard = pasteboard
+    }
 
     func string() -> String? {
         pasteboard.string(forType: .string)
@@ -25,7 +39,7 @@ private struct SystemActionExecutorClipboard: ActionExecutorClipboard {
 
     @discardableResult
     func replace(with value: String?) -> Bool {
-        pasteboard.clearContents()
+        guard pasteboard.clearContents() != 0 else { return false }
         if let value {
             return pasteboard.setString(value, forType: .string)
         }
