@@ -8,6 +8,7 @@ enum SuperOperation: Equatable {
     case refreshing
     case installingCUA
     case runningHermes
+    case cancellingHermes
 }
 
 @MainActor
@@ -28,8 +29,13 @@ final class SuperPanelModel: ObservableObject {
 
     var busy: Bool { operation != .idle }
     var isHermesRunning: Bool { operation == .runningHermes }
+    var isHermesCancelling: Bool { operation == .cancellingHermes }
     var isRefreshing: Bool { operation == .refreshing }
     var isInstallingCUA: Bool { operation == .installingCUA }
+
+    deinit {
+        hermesTask?.cancel()
+    }
 
     /// Super REST uses RuntimeManager's already-authenticated `sidecarClient`.
     /// Do not re-sync port/token here (no empty-token overwrite).
@@ -146,55 +152,66 @@ final class SuperPanelModel: ObservableObject {
         hermesGeneration &+= 1
         let generation = hermesGeneration
         let runID = UUID().uuidString
+        let sourcePrompt = computerUsePrompt
+        var prompt = sourcePrompt
+        if let preamble = appModel.workContextPreamble(focus: appModel.lastFocusContext) {
+            prompt =
+                "[Conduit work context — use as background; do not invent facts beyond this]\n\(preamble)\n\n\(prompt)"
+        }
+        let cancellation = HermesRunCancellation {
+            _ = try? await client.cancelHermesRun(runID: runID)
+        }
         hermesRunID = runID
         operation = .runningHermes
         hermesTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            defer {
-                if self.hermesGeneration == generation {
-                    self.hermesTask = nil
-                    self.hermesRunID = nil
-                    if self.operation == .runningHermes {
-                        self.operation = .idle
-                    }
+            await withTaskCancellationHandler {
+                do {
+                    let text = try await client.hermesChat(
+                        prompt: prompt,
+                        computerUse: useCU,
+                        runID: runID
+                    )
+                    try Task.checkCancellation()
+                    guard let self, self.hermesGeneration == generation else { return }
+                    self.log = text
+                    appModel.appendAgentResult(prompt: sourcePrompt, result: text)
+                } catch is CancellationError {
+                    await cancellation.cancelAndWait()
+                    guard let self, self.hermesGeneration == generation else { return }
+                    self.log = "Agent stopped."
+                } catch {
+                    guard let self, self.hermesGeneration == generation else { return }
+                    self.log = "Agent error: \(error.localizedDescription)"
                 }
-            }
-            do {
-                var prompt = self.computerUsePrompt
-                if let preamble = appModel.workContextPreamble(focus: appModel.lastFocusContext) {
-                    prompt =
-                        "[Conduit work context — use as background; do not invent facts beyond this]\n\(preamble)\n\n\(prompt)"
+
+                guard let self, self.hermesGeneration == generation else { return }
+                self.hermesTask = nil
+                self.hermesRunID = nil
+                if self.operation == .runningHermes || self.operation == .cancellingHermes {
+                    self.operation = .idle
                 }
-                let text = try await client.hermesChat(
-                    prompt: prompt,
-                    computerUse: useCU,
-                    runID: runID
-                )
-                try Task.checkCancellation()
-                guard self.hermesGeneration == generation else { return }
-                self.log = text
-                appModel.appendAgentResult(prompt: self.computerUsePrompt, result: text)
-            } catch is CancellationError {
-                guard self.hermesGeneration == generation else { return }
-                self.log = "Agent stopped."
-            } catch {
-                guard self.hermesGeneration == generation else { return }
-                self.log = "Agent error: \(error.localizedDescription)"
+            } onCancel: {
+                cancellation.requestCancellation()
             }
         }
     }
 
-    func cancelHermesRun(client: SidecarHTTPClient) {
-        guard operation == .runningHermes, let runID = hermesRunID else { return }
-        Task {
-            _ = try? await client.cancelHermesRun(runID: runID)
+    func cancelHermesRun() async {
+        guard operation == .runningHermes,
+              hermesRunID != nil,
+              let task = hermesTask else { return }
+        operation = .cancellingHermes
+        log = "Stopping agent…"
+        task.cancel()
+        await task.value
+        // The Hermes task owns cleanup and only returns after its bounded,
+        // authenticated cancellation request has completed.
+        if operation == .cancellingHermes {
+            hermesTask = nil
+            hermesRunID = nil
+            operation = .idle
+            log = "Agent stopped."
         }
-        hermesGeneration &+= 1
-        hermesTask?.cancel()
-        hermesTask = nil
-        hermesRunID = nil
-        operation = .idle
-        log = "Agent stopped."
     }
 }
 
@@ -316,11 +333,15 @@ struct SuperView: View {
                 ConduitField(title: "Prompt", text: $panel.computerUsePrompt)
 
                 ConduitPrimaryButton(
-                    title: panel.isHermesRunning ? "Stop agent" : "Run agent once",
+                    title: panel.isHermesCancelling
+                        ? "Stopping agent…"
+                        : (panel.isHermesRunning ? "Stop agent" : "Run agent once"),
                     isEnabled: panel.hermesOK && (panel.operation == .idle || panel.isHermesRunning)
                 ) {
                     if panel.isHermesRunning {
-                        panel.cancelHermesRun(client: runtime.sidecarClient)
+                        Task {
+                            await panel.cancelHermesRun()
+                        }
                     } else {
                         panel.runHermes(
                             client: runtime.sidecarClient,

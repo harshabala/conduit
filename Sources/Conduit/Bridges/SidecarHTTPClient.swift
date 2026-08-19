@@ -106,6 +106,37 @@ enum RuntimeClientError: LocalizedError {
     }
 }
 
+/// Owns one bounded, idempotent sidecar cancellation request. The nonisolated
+/// entry point is safe to call from Swift task cancellation handlers.
+actor HermesRunCancellation {
+    private let cancelOperation: @Sendable () async -> Void
+    private var cancellationTask: Task<Void, Never>?
+
+    init(cancelOperation: @escaping @Sendable () async -> Void) {
+        self.cancelOperation = cancelOperation
+    }
+
+    func cancelAndWait() async {
+        if let cancellationTask {
+            await cancellationTask.value
+            return
+        }
+
+        let operation = cancelOperation
+        let task = Task {
+            await operation()
+        }
+        cancellationTask = task
+        await task.value
+    }
+
+    nonisolated func requestCancellation() {
+        Task {
+            await cancelAndWait()
+        }
+    }
+}
+
 // MARK: - Unified loopback HTTP client
 
 /// Single actor for sidecar loopback HTTP: health, SSE chat, and Super REST.
@@ -196,12 +227,13 @@ actor SidecarHTTPClient {
             var tracker = RuntimeSSEStreamTracker()
             for try await line in bytes.lines {
                 try Task.checkCancellation()
-                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !trimmed.isEmpty else { continue }
-                if trimmed.hasPrefix(":") { continue }
-                guard trimmed.hasPrefix("data:") || trimmed.hasPrefix("{") else { continue }
-
-                let event = RuntimeSSEParser.parse(dataLine: trimmed)
+                let event: RuntimeSSEEvent
+                switch RuntimeSSEParser.parse(line: line) {
+                case .ignored:
+                    continue
+                case .event(let parsedEvent):
+                    event = parsedEvent
+                }
                 await onEvent(event)
                 switch tracker.consume(event) {
                 case .continueReading:
@@ -210,6 +242,8 @@ actor SidecarHTTPClient {
                     return
                 case .runtimeFailed(let code, let message):
                     throw RuntimeClientError.runtime(code: code, message: message)
+                case .malformedFrame(let reason):
+                    throw RuntimeClientError.streamFailed("Malformed SSE frame: \(reason)")
                 case .failedBeforeDone:
                     throw RuntimeClientError.streamFailed("Stream ended before done")
                 }
@@ -261,7 +295,8 @@ actor SidecarHTTPClient {
     func cancelHermesRun(runID: String) async throws -> Bool {
         let data = try await post(
             path: "/v1/super/hermes/cancel",
-            body: ["run_id": runID]
+            body: ["run_id": runID],
+            timeoutInterval: 3
         )
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         return object?["cancelled"] as? Bool ?? false
@@ -287,14 +322,18 @@ actor SidecarHTTPClient {
         return data
     }
 
-    private func post(path: String, body: [String: Any]) async throws -> Data {
+    private func post(
+        path: String,
+        body: [String: Any],
+        timeoutInterval: TimeInterval = 600
+    ) async throws -> Data {
         let full = URL(string: baseURL.absoluteString + path)!
         var req = URLRequest(url: full)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         applyAuth(&req)
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        req.timeoutInterval = 600
+        req.timeoutInterval = timeoutInterval
         let (data, response) = try await session.data(for: req)
         guard let http = response as? HTTPURLResponse else {
             throw RuntimeClientError.unhealthy

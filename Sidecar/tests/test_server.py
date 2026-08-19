@@ -1,4 +1,5 @@
 import io
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -8,7 +9,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "conduit_runtime"))
 
-from server import redact, stream_openai, stream_upstream_sse  # noqa: E402
+from server import Handler, redact, stream_openai, stream_upstream_sse  # noqa: E402
 from super_engines import cancel_hermes_run, hermes_status  # noqa: E402
 
 
@@ -84,6 +85,41 @@ class ServerTests(unittest.TestCase):
 
         self.assertTrue(result["cancelled"])
         process.terminate.assert_called_once_with()
+
+    def test_message_route_passes_run_id_to_hermes(self):
+        raw = json.dumps(
+            {
+                "identity_id": "hermes",
+                "engine": "hermes",
+                "computer_use": True,
+                "run_id": "chat-run-1",
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ).encode()
+        handler = Handler.__new__(Handler)
+        handler.path = "/v1/message"
+        handler.headers = {"Content-Length": str(len(raw))}
+        handler.rfile = io.BytesIO(raw)
+        handler.wfile = io.BytesIO()
+        handler.close_connection = False
+
+        with (
+            mock.patch.object(Handler, "_require_auth", return_value=True),
+            mock.patch.object(Handler, "send_response"),
+            mock.patch.object(Handler, "send_header"),
+            mock.patch.object(Handler, "end_headers"),
+            mock.patch(
+                "server.hermes_chat",
+                return_value={"ok": True, "text": "done"},
+            ) as chat,
+        ):
+            handler.do_POST()
+
+        chat.assert_called_once_with(
+            "hello",
+            computer_use=True,
+            run_id="chat-run-1",
+        )
 
 
 if __name__ == "__main__":

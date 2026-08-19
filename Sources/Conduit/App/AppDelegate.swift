@@ -3,12 +3,21 @@ import SwiftUI
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private enum TerminationState {
+        case running
+        case stopping
+        case ready
+    }
+
     private var menuBar: MenuBarController?
     private var rail: RailPanelController?
     private let appModel = AppModel()
     private let runtime = RuntimeManager()
     private let focusSensor = FocusSensor()
     private let workMode = WorkModeController()
+    private var terminationState: TerminationState = .running
+    private var terminationTask: Task<Void, Never>?
+    private var didPrepareForTermination = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         appModel.loadPersisted()
@@ -44,14 +53,42 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         rail?.show()
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        switch terminationState {
+        case .ready:
+            return .terminateNow
+        case .stopping:
+            return .terminateLater
+        case .running:
+            terminationState = .stopping
+            prepareForTermination()
+            terminationTask = Task { [weak self] in
+                guard let self else {
+                    sender.reply(toApplicationShouldTerminate: true)
+                    return
+                }
+                await self.runtime.stopAndWait()
+                self.terminationTask = nil
+                self.terminationState = .ready
+                sender.reply(toApplicationShouldTerminate: true)
+            }
+            return .terminateLater
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        prepareForTermination()
+    }
+
+    private func prepareForTermination() {
+        guard !didPrepareForTermination else { return }
+        didPrepareForTermination = true
         appModel.endCurrentSessionSummary()
         appModel.persistAllLocalState()
         focusSensor.stop()
         if workMode.isActive || workMode.hasPendingTransition {
             workMode.exit(conduitPanel: rail?.panel)
         }
-        runtime.stop()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {

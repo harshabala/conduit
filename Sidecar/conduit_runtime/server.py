@@ -395,7 +395,11 @@ class Handler(BaseHTTPRequestHandler):
                     # Flatten last user message + optional context
                     user_bits = [m.get("content", "") for m in messages if m.get("role") == "user"]
                     prompt = "\n\n".join(user_bits[-6:]) if user_bits else "Hello"
-                    result = hermes_chat(prompt, computer_use=computer_use)
+                    result = hermes_chat(
+                        prompt,
+                        computer_use=computer_use,
+                        run_id=req.get("run_id"),
+                    )
                     text = result.get("text") or result.get("error") or "No response"
                     # Fake stream for UI
                     emit_text_as_deltas(self.wfile, text, chunk=80)

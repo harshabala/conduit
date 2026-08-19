@@ -48,6 +48,7 @@ public struct MessageRequestDTO: Encodable, Sendable {
     public let credentials: CredentialsDTO
     public let engine: String?
     public let computerUse: Bool?
+    public let runID: String?
 
     public enum CodingKeys: String, CodingKey {
         case protocolVersion = "protocol_version"
@@ -58,6 +59,7 @@ public struct MessageRequestDTO: Encodable, Sendable {
         case credentials
         case engine
         case computerUse = "computer_use"
+        case runID = "run_id"
     }
 
     public init(
@@ -68,7 +70,8 @@ public struct MessageRequestDTO: Encodable, Sendable {
         messages: [ChatTurnDTO],
         credentials: CredentialsDTO,
         engine: String? = nil,
-        computerUse: Bool? = nil
+        computerUse: Bool? = nil,
+        runID: String? = nil
     ) {
         self.protocolVersion = protocolVersion
         self.sessionId = sessionId
@@ -78,6 +81,7 @@ public struct MessageRequestDTO: Encodable, Sendable {
         self.credentials = credentials
         self.engine = engine
         self.computerUse = computerUse
+        self.runID = runID
     }
 }
 
@@ -117,6 +121,12 @@ public enum RuntimeSSEEvent: Sendable {
     case runtimeError(code: String, message: String)
     case done
     case unknown
+    case malformed(String)
+}
+
+public enum RuntimeSSEParseResult: Sendable {
+    case ignored
+    case event(RuntimeSSEEvent)
 }
 
 /// Delivers stream events in the same order they are received and waits for each
@@ -138,6 +148,7 @@ public enum RuntimeSSEStreamDecision: Equatable, Sendable {
     case completed
     case failedBeforeDone
     case runtimeFailed(code: String, message: String)
+    case malformedFrame(String)
 }
 
 /// Tracks the protocol-level terminal event independently from transport EOF.
@@ -155,6 +166,8 @@ public struct RuntimeSSEStreamTracker: Sendable {
             return .completed
         case .runtimeError(let code, let message):
             return .runtimeFailed(code: code, message: message)
+        case .malformed(let reason):
+            return .malformedFrame(reason)
         default:
             return .continueReading
         }
@@ -257,30 +270,74 @@ public enum HermesReadiness: Equatable, Sendable {
 }
 
 public enum RuntimeSSEParser {
-    public static func parse(dataLine: String) -> RuntimeSSEEvent {
-        let payload = dataLine.hasPrefix("data:")
-            ? String(dataLine.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-            : dataLine.trimmingCharacters(in: .whitespaces)
-        guard let data = payload.data(using: .utf8),
-              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let type = obj["type"] as? String else {
-            return .unknown
+    public static func parse(line: String) -> RuntimeSSEParseResult {
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return .ignored }
+        guard !trimmed.hasPrefix(":") else { return .ignored }
+
+        let knownNonDataFields = ["event", "id", "retry"]
+        if knownNonDataFields.contains(where: { field in
+            trimmed == field || trimmed.hasPrefix("\(field):")
+        }) {
+            return .ignored
         }
-        let body = obj["payload"] as? [String: Any] ?? [:]
+
+        let payload: String
+        if trimmed == "data" {
+            payload = ""
+        } else if trimmed.hasPrefix("data:") {
+            payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
+        } else if trimmed.hasPrefix("{") {
+            // Keep compatibility with the sidecar's original bare-JSON framing.
+            payload = trimmed
+        } else {
+            return .event(.malformed("Unexpected SSE field"))
+        }
+
+        guard !payload.isEmpty else {
+            return .event(.malformed("SSE data frame is empty"))
+        }
+        guard let data = payload.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data),
+              let obj = json as? [String: Any],
+              let type = obj["type"] as? String,
+              !type.isEmpty else {
+            return .event(.malformed("SSE data frame is not a typed JSON object"))
+        }
+
+        let body = obj["payload"] as? [String: Any]
         switch type {
         case "assistant.delta":
-            return .assistantDelta(body["text"] as? String ?? "")
+            guard let text = body?["text"] as? String else {
+                return .event(.malformed("assistant.delta payload is missing text"))
+            }
+            return .event(.assistantDelta(text))
         case "assistant.completed":
-            return .assistantCompleted(body["text"] as? String ?? "")
+            guard let text = body?["text"] as? String else {
+                return .event(.malformed("assistant.completed payload is missing text"))
+            }
+            return .event(.assistantCompleted(text))
         case "runtime.error":
-            return .runtimeError(
-                code: body["code"] as? String ?? "error",
-                message: body["message"] as? String ?? "Unknown error"
-            )
+            guard let code = body?["code"] as? String,
+                  let message = body?["message"] as? String else {
+                return .event(.malformed("runtime.error payload is incomplete"))
+            }
+            return .event(.runtimeError(code: code, message: message))
         case "done":
-            return .done
+            return .event(.done)
         default:
+            // Valid extension events are forward-compatible even when this client
+            // does not understand their type yet.
+            return .event(.unknown)
+        }
+    }
+
+    public static func parse(dataLine: String) -> RuntimeSSEEvent {
+        switch parse(line: dataLine) {
+        case .ignored:
             return .unknown
+        case .event(let event):
+            return event
         }
     }
 }

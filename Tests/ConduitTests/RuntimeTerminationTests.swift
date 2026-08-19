@@ -28,4 +28,26 @@ final class RuntimeTerminationTests: XCTestCase {
 
         XCTAssertFalse(process.isRunning)
     }
+
+    func testHermesCancellationCoordinatorCoalescesCleanupRequests() async {
+        let recorder = CancellationRecorder()
+        let cancellation = HermesRunCancellation {
+            await recorder.record()
+        }
+
+        async let first: Void = cancellation.cancelAndWait()
+        async let second: Void = cancellation.cancelAndWait()
+        _ = await (first, second)
+
+        let cancellationCount = await recorder.count
+        XCTAssertEqual(cancellationCount, 1)
+    }
+}
+
+private actor CancellationRecorder {
+    private(set) var count = 0
+
+    func record() {
+        count += 1
+    }
 }

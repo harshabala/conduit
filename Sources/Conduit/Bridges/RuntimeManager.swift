@@ -4,7 +4,6 @@ import ConduitCore
 
 enum RuntimeProcessTermination {
     static func waitUntilExit(_ process: Process) async {
-        guard process.isRunning else { return }
         await Task.detached(priority: .utility) {
             process.waitUntilExit()
         }.value
@@ -64,15 +63,27 @@ final class RuntimeManager: ObservableObject {
     }
 
     func stop() {
-        invalidateLifecycle()
+        _ = transitionToStopped()
+    }
+
+    func stopAndWait() async {
+        let cancelledStream = transitionToStopped()
+        await cancelledStream?.value
+        await awaitPriorTermination()
+    }
+
+    @discardableResult
+    private func transitionToStopped() -> Task<Void, Never>? {
+        let cancelledStream = invalidateLifecycle()
         appModel?.isStreaming = false
         appModel?.status = .paused
         appModel?.statusDetail = "Runtime stopped"
+        return cancelledStream
     }
 
     func restart() {
         guard appModel != nil else { return }
-        invalidateLifecycle()
+        _ = invalidateLifecycle()
         beginStartup()
     }
 
@@ -165,13 +176,15 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    private func invalidateLifecycle() {
+    @discardableResult
+    private func invalidateLifecycle() -> Task<Void, Never>? {
         lifecycleGeneration &+= 1
         startupTask?.cancel()
         startupTask = nil
         healthTask?.cancel()
         healthTask = nil
-        streamTask?.cancel()
+        let cancelledStream = streamTask
+        cancelledStream?.cancel()
         streamTask = nil
 
         if let pending = activePrompt, let appModel {
@@ -182,20 +195,12 @@ final class RuntimeManager: ObservableObject {
         }
 
         let ownedProcess = takeOwnedProcess()
-        scheduleTermination(ownedProcess)
+        scheduleTermination(ownedProcess, after: cancelledStream)
+        return cancelledStream
     }
 
     func cancelStream() {
-        if let pending = activePrompt, let appModel {
-            retryPrompt = pending
-            appModel.draft = pending.prompt
-            activePrompt = nil
-        }
         streamTask?.cancel()
-        streamTask = nil
-        if let appModel {
-            finishStream(on: appModel, status: .ready, detail: "Stopped", onlyIfWorking: true)
-        }
     }
 
     /// Shared stream completion for cancel / success / error (W9).
@@ -279,6 +284,7 @@ final class RuntimeManager: ObservableObject {
         appModel.draft = ""
         streamAttempt &+= 1
         let streamAttempt = streamAttempt
+        let hermesRunID = usingHermes ? UUID().uuidString : nil
         activePrompt = PendingPrompt(
             prompt: text,
             userMessageID: userMessageID,
@@ -333,43 +339,58 @@ final class RuntimeManager: ObservableObject {
                 geminiModel: omitKeys ? nil : appModel.geminiModel
             ),
             engine: usingHermes ? "hermes" : nil,
-            computerUse: useCU
+            computerUse: useCU,
+            runID: hermesRunID
         )
 
         let streamGeneration = lifecycleGeneration
+        let client = self.client
+        let cancellation = hermesRunID.map { runID in
+            HermesRunCancellation {
+                _ = try? await client.cancelHermesRun(runID: runID)
+            }
+        }
         streamTask?.cancel()
         streamTask = Task { [weak self] in
             guard let self else { return }
-            do {
-                try await self.client.streamMessage(request: request) { event in
-                    await MainActor.run {
-                        guard self.isCurrent(streamGeneration),
-                              self.activePrompt?.streamAttempt == streamAttempt else { return }
-                        self.handle(event: event, assistantID: assistantID)
+            await withTaskCancellationHandler {
+                do {
+                    try await self.client.streamMessage(request: request) { event in
+                        await MainActor.run {
+                            guard self.isCurrent(streamGeneration),
+                                  self.activePrompt?.streamAttempt == streamAttempt else { return }
+                            self.handle(event: event, assistantID: assistantID)
+                        }
+                    }
+                    guard self.isCurrent(streamGeneration),
+                          self.activePrompt?.streamAttempt == streamAttempt,
+                          let appModel = self.appModel else { return }
+                    self.activePrompt = nil
+                    self.retryPrompt = nil
+                    self.streamTask = nil
+                    self.finishStream(on: appModel, status: .ready, detail: "Ready", onlyIfWorking: true)
+                } catch is CancellationError {
+                    await cancellation?.cancelAndWait()
+                    guard self.lifecycleGeneration == streamGeneration,
+                          self.activePrompt?.streamAttempt == streamAttempt,
+                          let appModel = self.appModel else { return }
+                    self.preservePromptForRetry(on: appModel)
+                    self.streamTask = nil
+                    self.finishStream(on: appModel, status: .ready, detail: "Stopped")
+                } catch {
+                    guard self.isCurrent(streamGeneration),
+                          self.activePrompt?.streamAttempt == streamAttempt,
+                          let appModel = self.appModel else { return }
+                    self.preservePromptForRetry(on: appModel)
+                    self.streamTask = nil
+                    self.finishStream(on: appModel, status: .error, detail: error.localizedDescription)
+                    if let idx = appModel.messages.firstIndex(where: { $0.id == assistantID }),
+                       appModel.messages[idx].content.isEmpty {
+                        appModel.messages[idx].content = "Error: \(error.localizedDescription)"
                     }
                 }
-                guard self.isCurrent(streamGeneration),
-                      self.activePrompt?.streamAttempt == streamAttempt,
-                      let appModel = self.appModel else { return }
-                self.activePrompt = nil
-                self.retryPrompt = nil
-                self.finishStream(on: appModel, status: .ready, detail: "Ready", onlyIfWorking: true)
-            } catch is CancellationError {
-                guard self.isCurrent(streamGeneration),
-                      self.activePrompt?.streamAttempt == streamAttempt,
-                      let appModel = self.appModel else { return }
-                self.preservePromptForRetry(on: appModel)
-                self.finishStream(on: appModel, status: .ready, detail: "Stopped")
-            } catch {
-                guard self.isCurrent(streamGeneration),
-                      self.activePrompt?.streamAttempt == streamAttempt,
-                      let appModel = self.appModel else { return }
-                self.preservePromptForRetry(on: appModel)
-                self.finishStream(on: appModel, status: .error, detail: error.localizedDescription)
-                if let idx = appModel.messages.firstIndex(where: { $0.id == assistantID }),
-                   appModel.messages[idx].content.isEmpty {
-                    appModel.messages[idx].content = "Error: \(error.localizedDescription)"
-                }
+            } onCancel: {
+                cancellation?.requestCancellation()
             }
         }
     }
@@ -387,7 +408,7 @@ final class RuntimeManager: ObservableObject {
             appModel.status = .error
             appModel.statusDetail = message
             appModel.appendAssistantDelta(id: assistantID, text: "\n\n[Error] \(message)")
-        case .done, .unknown:
+        case .done, .unknown, .malformed:
             break
         }
     }
@@ -529,13 +550,17 @@ final class RuntimeManager: ObservableObject {
         return ownedProcess
     }
 
-    private func scheduleTermination(_ process: Process?) {
+    private func scheduleTermination(
+        _ process: Process?,
+        after prerequisite: Task<Void, Never>? = nil
+    ) {
         guard let process, process.isRunning else { return }
 
         terminationSequence &+= 1
         let previousTermination = terminationTask
         let task = Task { [process] in
             await previousTermination?.value
+            await prerequisite?.value
             guard process.isRunning else { return }
 
             process.terminate()

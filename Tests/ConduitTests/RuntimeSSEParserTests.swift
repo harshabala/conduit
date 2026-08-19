@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 import ConduitCore
 
@@ -30,6 +31,50 @@ final class RuntimeSSEParserTests: XCTestCase {
             XCTAssertEqual(message, "nope")
         } else {
             XCTFail("expected error")
+        }
+    }
+
+    func testMalformedDataFrameIsTerminal() {
+        let result = RuntimeSSEParser.parse(line: "data: {not-json}")
+        guard case .event(let event) = result else {
+            return XCTFail("expected an event")
+        }
+        guard case .malformed(let reason) = event else {
+            return XCTFail("expected malformed event")
+        }
+        XCTAssertFalse(reason.isEmpty)
+
+        var tracker = RuntimeSSEStreamTracker()
+        XCTAssertEqual(
+            tracker.consume(event),
+            .malformedFrame(reason)
+        )
+    }
+
+    func testValidUnknownExtensionEventRemainsNonTerminal() {
+        let result = RuntimeSSEParser.parse(
+            line: #"data: {"type":"runtime.metrics","payload":{"tokens":12}}"#
+        )
+        guard case .event(let event) = result else {
+            return XCTFail("expected an event")
+        }
+        guard case .unknown = event else {
+            return XCTFail("expected a valid unknown event")
+        }
+
+        var tracker = RuntimeSSEStreamTracker()
+        XCTAssertEqual(tracker.consume(event), .continueReading)
+    }
+
+    func testIgnoresOnlySSECommentsBlanksAndKnownNonDataFields() {
+        for line in ["", ": keepalive", "event: message", "id: 42", "retry: 1000"] {
+            guard case .ignored = RuntimeSSEParser.parse(line: line) else {
+                return XCTFail("expected ignored line: \(line)")
+            }
+        }
+
+        guard case .event(.malformed(_)) = RuntimeSSEParser.parse(line: "bogus: value") else {
+            return XCTFail("unexpected non-data fields must be malformed")
         }
     }
 
@@ -167,6 +212,33 @@ final class RuntimeChatRetryPolicyTests: XCTestCase {
                 hasRetryUserMessage: true
             )
         )
+    }
+}
+
+final class RuntimeMessageRequestTests: XCTestCase {
+    func testHermesRunIDIsEncodedForSidecarCancellation() throws {
+        let request = MessageRequestDTO(
+            protocolVersion: "1.0",
+            sessionId: "session",
+            objectiveId: nil,
+            identityId: "hermes",
+            messages: [ChatTurnDTO(role: "user", content: "hello")],
+            credentials: CredentialsDTO(
+                openaiApiKey: nil,
+                openaiBaseUrl: nil,
+                openaiModel: nil,
+                geminiApiKey: nil,
+                geminiModel: nil
+            ),
+            engine: "hermes",
+            computerUse: true,
+            runID: "chat-run-1"
+        )
+
+        let object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]
+        )
+        XCTAssertEqual(object["run_id"] as? String, "chat-run-1")
     }
 }
 
