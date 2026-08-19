@@ -1,12 +1,25 @@
 import Foundation
 import ConduitCore
 
+@MainActor
 final class RuntimeManager: ObservableObject {
+    private struct PendingPrompt {
+        let prompt: String
+        let userMessageID: UUID
+        let assistantMessageID: UUID
+        let streamAttempt: UInt64
+    }
+
     private weak var appModel: AppModel?
     private var client: SidecarHTTPClient
     private var process: Process?
+    private var startupTask: Task<Void, Never>?
     private var healthTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
+    private var lifecycleGeneration: UInt64 = 0
+    private var activePrompt: PendingPrompt?
+    private var retryPrompt: PendingPrompt?
+    private var streamAttempt: UInt64 = 0
     private var authToken: String = ""
     /// Expected process identity from spawn; health must echo matching nonce.
     private var sidecarNonce: String = ""
@@ -30,57 +43,140 @@ final class RuntimeManager: ObservableObject {
 
     func startIfNeeded() {
         guard let appModel else { return }
-        appModel.status = .starting
-        appModel.statusDetail = "Starting sidecar…"
-
-        // Always mint a fresh token + nonce and spawn our own sidecar (never trust foreign listeners)
-        authToken = UUID().uuidString + UUID().uuidString
-        sidecarNonce = UUID().uuidString + UUID().uuidString
-        appModel.runtimeAuthToken = authToken
-        Task {
-            await client.setAuthToken(authToken)
-            await client.updatePort(appModel.runtimePort)
-            ownedPort = appModel.runtimePort
-
-            // Kill anything we previously owned
-            if let process, process.isRunning {
-                process.terminate()
-            }
-            process = nil
-
-            do {
-                try launchSidecar(port: appModel.runtimePort, token: authToken, nonce: sidecarNonce)
-                try await waitUntilHealthy(timeout: 15)
-                await MainActor.run {
-                    appModel.status = .ready
-                    appModel.statusDetail = "Runtime ready"
-                }
-                startHealthLoop()
-            } catch {
-                ConduitLog.error("Sidecar start failed: \(error.localizedDescription)")
-                await MainActor.run {
-                    appModel.status = .error
-                    appModel.statusDetail = "Sidecar failed — see Settings"
-                }
-            }
-        }
+        guard RuntimeLifecyclePolicy.shouldStart(
+            startupInFlight: startupTask != nil,
+            processRunning: process?.isRunning == true,
+            statusIsReady: appModel.status == .ready
+        ) else { return }
+        beginStartup()
     }
 
     func stop() {
-        healthTask?.cancel()
-        streamTask?.cancel()
-        if let process, process.isRunning {
-            process.terminate()
-        }
-        process = nil
+        invalidateLifecycle(keepProcessForRestart: false)
+        appModel?.isStreaming = false
+        appModel?.status = .paused
+        appModel?.statusDetail = "Runtime stopped"
     }
 
     func restart() {
-        stop()
-        startIfNeeded()
+        guard appModel != nil else { return }
+        invalidateLifecycle(keepProcessForRestart: true)
+        beginStartup()
+    }
+
+    private func beginStartup() {
+        guard let appModel else { return }
+        lifecycleGeneration &+= 1
+        let generation = lifecycleGeneration
+        let port = appModel.runtimePort
+
+        appModel.status = .starting
+        appModel.statusDetail = "Starting sidecar…"
+        appModel.setHermesReadiness(.unknown)
+
+        // Mint credentials once per generation. Stale startup tasks cannot configure the client
+        // after a newer generation because SidecarHTTPClient rejects older generations.
+        authToken = UUID().uuidString + UUID().uuidString
+        sidecarNonce = UUID().uuidString + UUID().uuidString
+        appModel.runtimeAuthToken = authToken
+        let token = authToken
+        let nonce = sidecarNonce
+
+        startupTask = Task { [weak self] in
+            guard let self else { return }
+            await self.performStartup(
+                generation: generation,
+                port: port,
+                token: token,
+                nonce: nonce
+            )
+        }
+    }
+
+    private func performStartup(
+        generation: UInt64,
+        port: Int,
+        token: String,
+        nonce: String
+    ) async {
+        var launchedProcess: Process?
+        defer {
+            if lifecycleGeneration == generation {
+                startupTask = nil
+            }
+        }
+
+        do {
+            guard isCurrent(generation) else { return }
+
+            // Restart waits for the process from the previous generation to leave the port.
+            let previousProcess = takeOwnedProcess()
+            await waitForTermination(previousProcess)
+            guard isCurrent(generation) else { return }
+
+            await client.configure(port: port, authToken: token, generation: generation)
+            guard isCurrent(generation) else { return }
+
+            let process = try launchSidecar(port: port, token: token, nonce: nonce)
+            launchedProcess = process
+            guard isCurrent(generation) else {
+                terminate(process)
+                return
+            }
+            self.process = process
+
+            try await waitUntilHealthy(timeout: 15, nonce: nonce)
+            guard isCurrent(generation) else { return }
+
+            appModel?.status = .ready
+            appModel?.statusDetail = "Runtime ready"
+            await refreshHermesReadiness(generation: generation)
+            guard isCurrent(generation) else { return }
+
+            startHealthLoop(for: generation)
+            launchedProcess = nil // The generation now owns this process.
+        } catch is CancellationError {
+            cleanupLaunchedProcess(launchedProcess, generation: generation)
+        } catch {
+            ConduitLog.error("Sidecar start failed: \(error.localizedDescription)")
+            cleanupLaunchedProcess(launchedProcess, generation: generation)
+            guard isCurrent(generation), let appModel else { return }
+            appModel.status = .error
+            appModel.statusDetail = "Sidecar failed — see Settings"
+            appModel.setHermesReadiness(
+                .checkFailed(detail: "Runtime unavailable; start the sidecar to check Hermes.")
+            )
+        }
+    }
+
+    private func invalidateLifecycle(keepProcessForRestart: Bool) {
+        lifecycleGeneration &+= 1
+        startupTask?.cancel()
+        startupTask = nil
+        healthTask?.cancel()
+        healthTask = nil
+        streamTask?.cancel()
+        streamTask = nil
+
+        if let pending = activePrompt, let appModel {
+            retryPrompt = pending
+            appModel.draft = pending.prompt
+            appModel.isStreaming = false
+            activePrompt = nil
+        }
+
+        if !keepProcessForRestart {
+            let ownedProcess = takeOwnedProcess()
+            terminate(ownedProcess)
+        }
     }
 
     func cancelStream() {
+        if let pending = activePrompt, let appModel {
+            retryPrompt = pending
+            appModel.draft = pending.prompt
+            activePrompt = nil
+        }
         streamTask?.cancel()
         streamTask = nil
         if let appModel {
@@ -139,9 +235,42 @@ final class RuntimeManager: ObservableObject {
             return
         }
 
-        appModel.appendUserMessage(text)
+        let pendingRetry = retryPrompt
+        let hasRetryUserMessage = pendingRetry.map {
+            let retry = $0
+            return appModel.messages.contains(where: { message in message.id == retry.userMessageID })
+        } ?? false
+        let shouldAppendUser = RuntimeChatRetryPolicy.shouldAppendUserMessage(
+            submittedPrompt: text,
+            retryPrompt: pendingRetry?.prompt,
+            hasRetryUserMessage: hasRetryUserMessage
+        )
+
+        let userMessageID: UUID
+        let assistantID: UUID
+        if shouldAppendUser {
+            userMessageID = appModel.appendUserMessage(text)
+            assistantID = appModel.beginAssistantMessage()
+        } else if let pendingRetry,
+                  let userMessage = appModel.messages.first(where: { $0.id == pendingRetry.userMessageID }),
+                  appModel.messages.contains(where: { $0.id == pendingRetry.assistantMessageID }) {
+            userMessageID = userMessage.id
+            assistantID = pendingRetry.assistantMessageID
+            appModel.setAssistantContent(id: assistantID, text: "")
+        } else {
+            userMessageID = appModel.appendUserMessage(text)
+            assistantID = appModel.beginAssistantMessage()
+        }
+        retryPrompt = nil
         appModel.draft = ""
-        let assistantID = appModel.beginAssistantMessage()
+        streamAttempt &+= 1
+        let streamAttempt = streamAttempt
+        activePrompt = PendingPrompt(
+            prompt: text,
+            userMessageID: userMessageID,
+            assistantMessageID: assistantID,
+            streamAttempt: streamAttempt
+        )
         appModel.isStreaming = true
         appModel.status = .working
         appModel.statusDetail = usingHermes
@@ -193,29 +322,39 @@ final class RuntimeManager: ObservableObject {
             computerUse: useCU
         )
 
+        let streamGeneration = lifecycleGeneration
         streamTask?.cancel()
         streamTask = Task { [weak self] in
             guard let self else { return }
             do {
                 try await self.client.streamMessage(request: request) { event in
                     Task { @MainActor in
+                        guard self.isCurrent(streamGeneration),
+                              self.activePrompt?.streamAttempt == streamAttempt else { return }
                         self.handle(event: event, assistantID: assistantID)
                     }
                 }
-                await MainActor.run {
-                    self.finishStream(on: appModel, status: .ready, detail: "Ready", onlyIfWorking: true)
-                }
+                guard self.isCurrent(streamGeneration),
+                      self.activePrompt?.streamAttempt == streamAttempt,
+                      let appModel = self.appModel else { return }
+                self.activePrompt = nil
+                self.retryPrompt = nil
+                self.finishStream(on: appModel, status: .ready, detail: "Ready", onlyIfWorking: true)
             } catch is CancellationError {
-                await MainActor.run {
-                    self.finishStream(on: appModel, status: .ready, detail: "Stopped")
-                }
+                guard self.isCurrent(streamGeneration),
+                      self.activePrompt?.streamAttempt == streamAttempt,
+                      let appModel = self.appModel else { return }
+                self.preservePromptForRetry(on: appModel)
+                self.finishStream(on: appModel, status: .ready, detail: "Stopped")
             } catch {
-                await MainActor.run {
-                    self.finishStream(on: appModel, status: .error, detail: error.localizedDescription)
-                    if let idx = appModel.messages.firstIndex(where: { $0.id == assistantID }),
-                       appModel.messages[idx].content.isEmpty {
-                        appModel.messages[idx].content = "Error: \(error.localizedDescription)"
-                    }
+                guard self.isCurrent(streamGeneration),
+                      self.activePrompt?.streamAttempt == streamAttempt,
+                      let appModel = self.appModel else { return }
+                self.preservePromptForRetry(on: appModel)
+                self.finishStream(on: appModel, status: .error, detail: error.localizedDescription)
+                if let idx = appModel.messages.firstIndex(where: { $0.id == assistantID }),
+                   appModel.messages[idx].content.isEmpty {
+                    appModel.messages[idx].content = "Error: \(error.localizedDescription)"
                 }
             }
         }
@@ -239,7 +378,14 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    private func launchSidecar(port: Int, token: String, nonce: String) throws {
+    private func preservePromptForRetry(on appModel: AppModel) {
+        guard let pending = activePrompt else { return }
+        retryPrompt = pending
+        appModel.draft = pending.prompt
+        activePrompt = nil
+    }
+
+    private func launchSidecar(port: Int, token: String, nonce: String) throws -> Process {
         let script = SidecarLocator.pythonEntryPoint()
         guard FileManager.default.fileExists(atPath: script.path) else {
             throw RuntimeClientError.streamFailed("Sidecar not found at \(script.path)")
@@ -274,17 +420,17 @@ final class RuntimeManager: ObservableObject {
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
-        self.process = process
         ConduitLog.info("Launched sidecar pid=\(process.processIdentifier) port=\(port)")
+        return process
     }
 
-    private func probeHealthy() async -> Bool {
+    private func probeHealthy(nonce: String) async -> Bool {
         do {
             let health = try await client.health()
             guard health.status == "ok" else { return false }
             // Anti-hijack: when we minted a nonce, health must echo the same value
-            if !sidecarNonce.isEmpty {
-                guard health.nonce == sidecarNonce else {
+            if !nonce.isEmpty {
+                guard health.nonce == nonce else {
                     ConduitLog.error("Health nonce mismatch — foreign process on port?")
                     return false
                 }
@@ -295,38 +441,102 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    private func waitUntilHealthy(timeout: TimeInterval) async throws {
+    private func waitUntilHealthy(timeout: TimeInterval, nonce: String) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
-            if await probeHealthy() { return }
+            try Task.checkCancellation()
+            if await probeHealthy(nonce: nonce) { return }
             try await Task.sleep(nanoseconds: 250_000_000)
         }
         throw RuntimeClientError.unhealthy
     }
 
-    private func startHealthLoop() {
+    private func refreshHermesReadiness(generation: UInt64) async {
+        guard isCurrent(generation) else { return }
+        do {
+            let status = try await client.superStatus()
+            guard isCurrent(generation), let appModel else { return }
+            appModel.setHermesReadiness(
+                HermesReadiness.fromStatus(
+                    installed: status.hermes?.installed,
+                    version: status.hermes?.version,
+                    detail: status.hermes?.detail
+                )
+            )
+            if !appModel.hermesReadiness.isUsable && appModel.effectiveIdentity == .hermes {
+                appModel.statusDetail = "Runtime ready — \(appModel.hermesReadiness.detail)"
+            }
+        } catch {
+            guard isCurrent(generation), let appModel else { return }
+            appModel.setHermesReadiness(
+                .checkFailed(detail: "Couldn’t verify Hermes availability. Open Advanced or Settings to retry.")
+            )
+            if appModel.effectiveIdentity == .hermes {
+                appModel.statusDetail = "Runtime ready — Hermes availability could not be verified"
+            }
+        }
+    }
+
+    private func startHealthLoop(for generation: UInt64) {
         healthTask?.cancel()
         healthTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                guard let self, let appModel = self.appModel else { continue }
+                do {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                } catch {
+                    return
+                }
+                guard let self,
+                      self.isCurrent(generation),
+                      let appModel = self.appModel else { return }
                 if appModel.isStreaming { continue }
-                let ok = await self.probeHealthy()
+                let ok = await self.probeHealthy(nonce: self.sidecarNonce)
+                guard self.isCurrent(generation) else { return }
                 if !ok {
                     ConduitLog.error("Health check failed; restarting sidecar")
-                    await MainActor.run {
-                        self.stop()
-                        self.startIfNeeded()
-                    }
+                    self.restart()
                     return
                 } else if appModel.status == .error {
-                    await MainActor.run {
-                        appModel.status = .ready
-                        appModel.statusDetail = "Runtime recovered"
-                    }
+                    appModel.status = .ready
+                    appModel.statusDetail = "Runtime recovered"
                 }
             }
         }
+    }
+
+    private func isCurrent(_ generation: UInt64) -> Bool {
+        RuntimeLifecyclePolicy.acceptsCallback(
+            generation: generation,
+            currentGeneration: lifecycleGeneration,
+            taskCancelled: Task.isCancelled
+        )
+    }
+
+    private func takeOwnedProcess() -> Process? {
+        let ownedProcess = process
+        process = nil
+        return ownedProcess
+    }
+
+    private func terminate(_ process: Process?) {
+        guard let process, process.isRunning else { return }
+        process.terminate()
+    }
+
+    private func waitForTermination(_ process: Process?) async {
+        guard let process, process.isRunning else { return }
+        process.terminate()
+        while process.isRunning && !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+    }
+
+    private func cleanupLaunchedProcess(_ process: Process?, generation: UInt64) {
+        guard let process,
+              isCurrent(generation),
+              self.process === process else { return }
+        self.process = nil
+        terminate(process)
     }
 }
 

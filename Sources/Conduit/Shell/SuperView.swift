@@ -1,7 +1,9 @@
 import AppKit
 import SwiftUI
+import ConduitCore
 
 /// Holds Super tab UI state (class so async updates work under Swift 6 / CLT).
+@MainActor
 final class SuperPanelModel: ObservableObject {
     @Published var statusText: String = "Checking engines…"
     @Published var hermesOK = false
@@ -13,23 +15,36 @@ final class SuperPanelModel: ObservableObject {
     @Published var busy = false
     @Published var log: String = ""
     @Published var computerUsePrompt: String = "Describe the focused window and suggest the next work step."
+    private var hermesTask: Task<Void, Never>?
+    private var hermesGeneration: UInt64 = 0
 
     /// Super REST uses RuntimeManager's already-authenticated `sidecarClient`.
     /// Do not re-sync port/token here (no empty-token overwrite).
     @MainActor
-    func refresh(client: SidecarHTTPClient) async {
+    func refresh(client: SidecarHTTPClient, appModel: AppModel) async {
         busy = true
         defer { busy = false }
         do {
             let status = try await client.superStatus()
-            hermesOK = status.hermes?.installed ?? false
+            let readiness = HermesReadiness.fromStatus(
+                installed: status.hermes?.installed,
+                version: status.hermes?.version,
+                detail: status.hermes?.detail
+            )
+            appModel.setHermesReadiness(readiness)
+            hermesOK = readiness.isUsable
             hermesVersion = status.hermes?.version ?? "—"
             cuaOK = status.cua?.installed ?? false
             dayflowOK = status.dayflow?.dbExists ?? false
-            statusText = "Runtime ready"
+            statusText = readiness.isUsable
+                ? "Runtime ready · Hermes available"
+                : "Runtime ready · \(readiness.detail)"
             await loadDayflow(client: client)
         } catch {
             statusText = "Can't reach runtime. Restart from Settings."
+            appModel.setHermesReadiness(
+                .checkFailed(detail: "Couldn’t verify Hermes availability. Restart the runtime and try again.")
+            )
             hermesOK = false
             cuaOK = false
         }
@@ -49,14 +64,14 @@ final class SuperPanelModel: ObservableObject {
     }
 
     @MainActor
-    func installCUA(client: SidecarHTTPClient) async {
+    func installCUA(client: SidecarHTTPClient, appModel: AppModel) async {
         busy = true
         log = "Installing computer-use driver…"
         defer { busy = false }
         do {
             let result = try await client.installCUA()
             log = String(describing: result)
-            await refresh(client: client)
+            await refresh(client: client, appModel: appModel)
         } catch {
             log = "Computer-use driver install failed: \(error.localizedDescription)"
         }
@@ -67,7 +82,12 @@ final class SuperPanelModel: ObservableObject {
         client: SidecarHTTPClient,
         computerUse: Bool,
         appModel: AppModel
-    ) async {
+    ) {
+        guard hermesOK else {
+            log = appModel.hermesReadiness.detail
+            return
+        }
+        guard !busy else { return }
         let wantCU = computerUse
         if !appModel.requireComputerUseApprovalIfNeeded(
             wantCU: wantCU,
@@ -84,19 +104,44 @@ final class SuperPanelModel: ObservableObject {
 
         busy = true
         log = "Agent running…"
-        defer { busy = false }
-        do {
-            var prompt = computerUsePrompt
-            if let preamble = appModel.workContextPreamble(focus: appModel.lastFocusContext) {
-                prompt =
-                    "[Conduit work context — use as background; do not invent facts beyond this]\n\(preamble)\n\n\(prompt)"
+        hermesGeneration &+= 1
+        let generation = hermesGeneration
+        hermesTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.hermesGeneration == generation {
+                    self.hermesTask = nil
+                    self.busy = false
+                }
             }
-            let text = try await client.hermesChat(prompt: prompt, computerUse: useCU)
-            log = text
-            appModel.appendAgentResult(prompt: computerUsePrompt, result: text)
-        } catch {
-            log = "Agent error: \(error.localizedDescription)"
+            do {
+                var prompt = self.computerUsePrompt
+                if let preamble = appModel.workContextPreamble(focus: appModel.lastFocusContext) {
+                    prompt =
+                        "[Conduit work context — use as background; do not invent facts beyond this]\n\(preamble)\n\n\(prompt)"
+                }
+                let text = try await client.hermesChat(prompt: prompt, computerUse: useCU)
+                try Task.checkCancellation()
+                guard self.hermesGeneration == generation else { return }
+                self.log = text
+                appModel.appendAgentResult(prompt: self.computerUsePrompt, result: text)
+            } catch is CancellationError {
+                guard self.hermesGeneration == generation else { return }
+                self.log = "Agent stopped."
+            } catch {
+                guard self.hermesGeneration == generation else { return }
+                self.log = "Agent error: \(error.localizedDescription)"
+            }
         }
+    }
+
+    func cancelHermesRun() {
+        guard busy else { return }
+        hermesGeneration &+= 1
+        hermesTask?.cancel()
+        hermesTask = nil
+        busy = false
+        log = "Agent stopped."
     }
 }
 
@@ -127,7 +172,7 @@ struct SuperView: View {
         }
         .background(ConduitTheme.bg)
         .task {
-            await panel.refresh(client: runtime.sidecarClient)
+            await panel.refresh(client: runtime.sidecarClient, appModel: appModel)
         }
     }
 
@@ -149,8 +194,8 @@ struct SuperView: View {
                     .lineLimit(1)
                 Spacer()
                 Button(panel.busy ? "…" : "Refresh") {
-                    Task {
-                        await panel.refresh(client: runtime.sidecarClient)
+                        Task {
+                            await panel.refresh(client: runtime.sidecarClient, appModel: appModel)
                     }
                 }
                 .font(.system(size: 11, weight: .regular))
@@ -209,7 +254,7 @@ struct SuperView: View {
                 if !panel.cuaOK {
                     ConduitSecondaryButton(title: panel.busy ? "Installing…" : "Install computer-use driver") {
                         Task {
-                            await panel.installCUA(client: runtime.sidecarClient)
+                            await panel.installCUA(client: runtime.sidecarClient, appModel: appModel)
                         }
                     }
                     .disabled(panel.busy || !panel.hermesOK)
@@ -218,11 +263,13 @@ struct SuperView: View {
                 ConduitField(title: "Prompt", text: $panel.computerUsePrompt)
 
                 ConduitPrimaryButton(
-                    title: panel.busy ? "Running…" : "Run agent once",
-                    isEnabled: panel.hermesOK && !panel.busy
+                    title: panel.busy ? "Stop agent" : "Run agent once",
+                    isEnabled: panel.hermesOK
                 ) {
-                    Task {
-                        await panel.runHermes(
+                    if panel.busy {
+                        panel.cancelHermesRun()
+                    } else {
+                        panel.runHermes(
                             client: runtime.sidecarClient,
                             computerUse: appModel.hermesComputerUse,
                             appModel: appModel

@@ -12,6 +12,10 @@ struct SettingsView: View {
                 identitySection
 
                 HermesEngineControls(appModel: appModel)
+                Text("Hermes: \(appModel.hermesReadiness.detail)")
+                    .font(.system(size: 11))
+                    .foregroundStyle(appModel.hermesReadiness.isUsable ? ConduitTheme.success : ConduitTheme.fgSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 sectionHeader("Work Fast", subtitle: "OpenAI-compatible providers.")
                 ConduitCard {
@@ -114,7 +118,9 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(IdentityID.allCases) { id in
                     let selected = appModel.selectedIdentity == id
-                    let ready = appModel.identityConfigured(id)
+                    let ready = id == .hermes
+                        ? appModel.hermesReadiness.isUsable
+                        : appModel.identityConfigured(id)
                     Button {
                         appModel.selectedIdentity = id
                     } label: {

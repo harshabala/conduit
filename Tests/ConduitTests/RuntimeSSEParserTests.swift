@@ -32,6 +32,121 @@ final class RuntimeSSEParserTests: XCTestCase {
             XCTFail("expected error")
         }
     }
+
+    func testStreamEndingBeforeDoneIsAProtocolFailure() {
+        var tracker = RuntimeSSEStreamTracker()
+
+        XCTAssertEqual(
+            tracker.consume(.assistantDelta("partial")),
+            .continueReading
+        )
+        XCTAssertEqual(tracker.endOfStream(), .failedBeforeDone)
+    }
+
+    func testRuntimeErrorIsDistinctFromSuccessfulCompletion() {
+        var tracker = RuntimeSSEStreamTracker()
+
+        XCTAssertEqual(
+            tracker.consume(.runtimeError(code: "provider", message: "failed")),
+            .runtimeFailed(code: "provider", message: "failed")
+        )
+        XCTAssertNotEqual(tracker.endOfStream(), .completed)
+    }
+
+    func testDoneIsTheOnlySuccessfulTerminalEvent() {
+        var tracker = RuntimeSSEStreamTracker()
+
+        XCTAssertEqual(tracker.consume(.done), .completed)
+        XCTAssertEqual(tracker.endOfStream(), .completed)
+    }
+}
+
+final class RuntimeLifecyclePolicyTests: XCTestCase {
+    func testDoesNotStartAnotherRuntimeWhileStartupIsInFlight() {
+        XCTAssertFalse(
+            RuntimeLifecyclePolicy.shouldStart(
+                startupInFlight: true,
+                processRunning: false,
+                statusIsReady: false
+            )
+        )
+    }
+
+    func testDoesNotRestartAHealthyReadyProcessFromStartIfNeeded() {
+        XCTAssertFalse(
+            RuntimeLifecyclePolicy.shouldStart(
+                startupInFlight: false,
+                processRunning: true,
+                statusIsReady: true
+            )
+        )
+    }
+
+    func testOldGenerationCallbacksAreRejectedAfterStopOrRestart() {
+        XCTAssertFalse(
+            RuntimeLifecyclePolicy.acceptsCallback(
+                generation: 4,
+                currentGeneration: 5,
+                taskCancelled: false
+            )
+        )
+        XCTAssertFalse(
+            RuntimeLifecyclePolicy.acceptsCallback(
+                generation: 5,
+                currentGeneration: 5,
+                taskCancelled: true
+            )
+        )
+        XCTAssertTrue(
+            RuntimeLifecyclePolicy.acceptsCallback(
+                generation: 5,
+                currentGeneration: 5,
+                taskCancelled: false
+            )
+        )
+    }
+}
+
+final class RuntimeChatRetryPolicyTests: XCTestCase {
+    func testRetryWithThePreservedPromptReusesTheExistingUserMessage() {
+        XCTAssertFalse(
+            RuntimeChatRetryPolicy.shouldAppendUserMessage(
+                submittedPrompt: "try again",
+                retryPrompt: "try again",
+                hasRetryUserMessage: true
+            )
+        )
+        XCTAssertTrue(
+            RuntimeChatRetryPolicy.shouldAppendUserMessage(
+                submittedPrompt: "new prompt",
+                retryPrompt: "try again",
+                hasRetryUserMessage: true
+            )
+        )
+    }
+}
+
+final class HermesReadinessTests: XCTestCase {
+    func testSidecarReadyDoesNotMakeMissingHermesUsable() {
+        let readiness = HermesReadiness.fromStatus(
+            installed: false,
+            version: nil,
+            detail: "Install Hermes to use Full agent"
+        )
+
+        XCTAssertFalse(readiness.isUsable)
+        XCTAssertEqual(readiness.detail, "Install Hermes to use Full agent")
+    }
+
+    func testInstalledHermesIsUsable() {
+        let readiness = HermesReadiness.fromStatus(
+            installed: true,
+            version: "hermes 1.2.3",
+            detail: nil
+        )
+
+        XCTAssertTrue(readiness.isUsable)
+    }
 }
 
 final class LogRedactorTests: XCTestCase {

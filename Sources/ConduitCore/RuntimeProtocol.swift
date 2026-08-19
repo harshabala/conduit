@@ -119,6 +119,105 @@ public enum RuntimeSSEEvent: Sendable {
     case unknown
 }
 
+public enum RuntimeSSEStreamDecision: Equatable, Sendable {
+    case continueReading
+    case completed
+    case failedBeforeDone
+    case runtimeFailed(code: String, message: String)
+}
+
+/// Tracks the protocol-level terminal event independently from transport EOF.
+/// A stream is successful only after the sidecar sends an explicit `done` event.
+public struct RuntimeSSEStreamTracker: Sendable {
+    public private(set) var didReceiveDone = false
+
+    public init() {}
+
+    public mutating func consume(_ event: RuntimeSSEEvent) -> RuntimeSSEStreamDecision {
+        guard !didReceiveDone else { return .completed }
+        switch event {
+        case .done:
+            didReceiveDone = true
+            return .completed
+        case .runtimeError(let code, let message):
+            return .runtimeFailed(code: code, message: message)
+        default:
+            return .continueReading
+        }
+    }
+
+    public func endOfStream() -> RuntimeSSEStreamDecision {
+        didReceiveDone ? .completed : .failedBeforeDone
+    }
+}
+
+public enum RuntimeLifecyclePolicy {
+    public static func shouldStart(
+        startupInFlight: Bool,
+        processRunning: Bool,
+        statusIsReady: Bool
+    ) -> Bool {
+        !startupInFlight && !(processRunning && statusIsReady)
+    }
+
+    public static func acceptsCallback(
+        generation: UInt64,
+        currentGeneration: UInt64,
+        taskCancelled: Bool
+    ) -> Bool {
+        !taskCancelled && generation == currentGeneration
+    }
+}
+
+public enum RuntimeChatRetryPolicy {
+    public static func shouldAppendUserMessage(
+        submittedPrompt: String,
+        retryPrompt: String?,
+        hasRetryUserMessage: Bool
+    ) -> Bool {
+        !(hasRetryUserMessage && retryPrompt == submittedPrompt)
+    }
+}
+
+public enum HermesReadiness: Equatable, Sendable {
+    case unknown
+    case ready(version: String?)
+    case unavailable(detail: String)
+    case checkFailed(detail: String)
+
+    public var isUsable: Bool {
+        if case .ready = self { return true }
+        return false
+    }
+
+    public var detail: String {
+        switch self {
+        case .unknown:
+            return "Checking Hermes availability…"
+        case .ready(let version):
+            if let version {
+                return "Hermes \(version) is ready"
+            }
+            return "Hermes is ready"
+        case .unavailable(let detail), .checkFailed(let detail):
+            return detail
+        }
+    }
+
+    public static func fromStatus(
+        installed: Bool?,
+        version: String?,
+        detail: String?
+    ) -> HermesReadiness {
+        guard installed == true else {
+            return .unavailable(
+                detail: detail ?? "Hermes is not installed. Install it to use Full agent."
+            )
+        }
+        return .ready(version: version)
+    }
+}
+
 public enum RuntimeSSEParser {
     public static func parse(dataLine: String) -> RuntimeSSEEvent {
         let payload = dataLine.hasPrefix("data:")

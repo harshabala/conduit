@@ -90,6 +90,7 @@ enum RuntimeClientError: LocalizedError {
     case unhealthy
     case unauthorized
     case http(Int, String)
+    case runtime(code: String, message: String)
     case streamFailed(String)
 
     var errorDescription: String? {
@@ -98,6 +99,8 @@ enum RuntimeClientError: LocalizedError {
         case .unhealthy: return "Runtime sidecar is not healthy"
         case .unauthorized: return "Sidecar rejected auth token"
         case .http(let code, let body): return "Runtime HTTP \(code): \(ConduitLog.redact(body))"
+        case .runtime(let code, let message):
+            return "Runtime error (\(code)): \(ConduitLog.redact(message))"
         case .streamFailed(let msg): return ConduitLog.redact(msg)
         }
     }
@@ -110,6 +113,7 @@ actor SidecarHTTPClient {
     private let session: URLSession
     private(set) var baseURL: URL
     private var authToken: String = ""
+    private var configurationGeneration: UInt64 = 0
 
     init(port: Int) {
         self.baseURL = URL(string: "http://127.0.0.1:\(port)")!
@@ -125,6 +129,13 @@ actor SidecarHTTPClient {
 
     func setAuthToken(_ token: String) {
         authToken = token
+    }
+
+    func configure(port: Int, authToken: String, generation: UInt64) {
+        guard generation >= configurationGeneration else { return }
+        configurationGeneration = generation
+        baseURL = URL(string: "http://127.0.0.1:\(port)")!
+        self.authToken = authToken
     }
 
     private func applyAuth(_ request: inout URLRequest) {
@@ -156,40 +167,62 @@ actor SidecarHTTPClient {
         request: MessageRequestDTO,
         onEvent: @escaping @Sendable (RuntimeSSEEvent) -> Void
     ) async throws {
-        let url = baseURL.appendingPathComponent("v1/message")
-        var urlRequest = URLRequest(url: url)
-        urlRequest.httpMethod = "POST"
-        urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-        applyAuth(&urlRequest)
-        urlRequest.httpBody = try JSONEncoder().encode(request)
+        do {
+            let url = baseURL.appendingPathComponent("v1/message")
+            var urlRequest = URLRequest(url: url)
+            urlRequest.httpMethod = "POST"
+            urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+            applyAuth(&urlRequest)
+            urlRequest.httpBody = try JSONEncoder().encode(request)
 
-        let (bytes, response) = try await session.bytes(for: urlRequest)
-        if let http = response as? HTTPURLResponse {
-            if http.statusCode == 401 {
-                throw RuntimeClientError.unauthorized
-            }
-            if !(200...299).contains(http.statusCode) {
-                var errorBody = ""
-                for try await line in bytes.lines {
-                    errorBody += line
-                    if errorBody.count > 500 { break }
+            let (bytes, response) = try await session.bytes(for: urlRequest)
+            if let http = response as? HTTPURLResponse {
+                if http.statusCode == 401 {
+                    throw RuntimeClientError.unauthorized
                 }
-                throw RuntimeClientError.http(http.statusCode, errorBody)
+                if !(200...299).contains(http.statusCode) {
+                    var errorBody = ""
+                    for try await line in bytes.lines {
+                        errorBody += line
+                        if errorBody.count > 500 { break }
+                    }
+                    throw RuntimeClientError.http(http.statusCode, errorBody)
+                }
+            } else {
+                throw RuntimeClientError.unhealthy
             }
-        }
 
-        for try await line in bytes.lines {
-            try Task.checkCancellation()
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { continue }
-            if trimmed.hasPrefix(":") { continue }
-            if trimmed.hasPrefix("data:") || trimmed.hasPrefix("{") {
+            var tracker = RuntimeSSEStreamTracker()
+            for try await line in bytes.lines {
+                try Task.checkCancellation()
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty else { continue }
+                if trimmed.hasPrefix(":") { continue }
+                guard trimmed.hasPrefix("data:") || trimmed.hasPrefix("{") else { continue }
+
                 let event = RuntimeSSEParser.parse(dataLine: trimmed)
                 onEvent(event)
-                if case .done = event { break }
-                if case .runtimeError = event { break }
+                switch tracker.consume(event) {
+                case .continueReading:
+                    continue
+                case .completed:
+                    return
+                case .runtimeFailed(let code, let message):
+                    throw RuntimeClientError.runtime(code: code, message: message)
+                case .failedBeforeDone:
+                    throw RuntimeClientError.streamFailed("Stream ended before done")
+                }
             }
+
+            if case .failedBeforeDone = tracker.endOfStream() {
+                throw RuntimeClientError.streamFailed("Stream ended before done")
+            }
+        } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+                throw CancellationError()
+            }
+            throw error
         }
     }
 

@@ -72,7 +72,7 @@ struct ChatView: View {
 
     private var emptyHint: String {
         if !appModel.canChat {
-            return "Add a key in Settings for \(appModel.effectiveIdentity.displayName), then send a message."
+            return appModel.chatAvailabilityMessage
         }
         if let obj = appModel.activeObjective {
             return "Active: \(obj.title). Replies use the plan and focused app context (never passwords)."
@@ -156,7 +156,7 @@ struct ChatView: View {
                 HStack(spacing: 8) {
                     Image(systemName: "key.fill")
                         .foregroundStyle(ConduitTheme.warning)
-                    Text("Add a \(appModel.effectiveIdentity.displayName) key in Settings.")
+                    Text(appModel.chatAvailabilityMessage)
                         .font(.system(size: 11))
                         .foregroundStyle(ConduitTheme.fgSecondary)
                     Spacer()

@@ -165,6 +165,8 @@ final class AppModel: ObservableObject {
     /// Route Chat through Hermes harness (forked agent).
     @Published var useHermesEngine: Bool = false
     @Published var hermesComputerUse: Bool = false
+    /// Sidecar health does not imply the local Hermes executable is installed.
+    @Published private(set) var hermesReadiness: HermesReadiness = .unknown
     /// One-shot: user approved computer-use for the next Hermes send.
     @Published var computerUseApprovedForNextRun: Bool = false
     /// Action id that granted the current one-shot (reject only clears when matching).
@@ -212,8 +214,17 @@ final class AppModel: ObservableObject {
 
     var canChat: Bool {
         let id = effectiveIdentity
-        if id == .hermes { return true }
+        if id == .hermes {
+            return hermesReadiness.isUsable
+        }
         return identityConfigured(id)
+    }
+
+    var chatAvailabilityMessage: String {
+        if effectiveIdentity == .hermes {
+            return hermesReadiness.detail
+        }
+        return "Add a key in Settings for \(effectiveIdentity.displayName), then send a message."
     }
 
     init(
@@ -343,6 +354,10 @@ final class AppModel: ObservableObject {
             computerUseApprovedPromptHash = nil
         }
         CredentialsStore.setHermesComputerUse(value, defaults: credentialsDefaults)
+    }
+
+    func setHermesReadiness(_ readiness: HermesReadiness) {
+        hermesReadiness = readiness
     }
 
     @discardableResult
@@ -476,8 +491,11 @@ final class AppModel: ObservableObject {
 
     // MARK: - Chat
 
-    func appendUserMessage(_ text: String) {
-        messages.append(ChatMessage(role: .user, content: text, objectiveID: activeObjectiveID))
+    @discardableResult
+    func appendUserMessage(_ text: String) -> UUID {
+        let message = ChatMessage(role: .user, content: text, objectiveID: activeObjectiveID)
+        messages.append(message)
+        return message.id
     }
 
     func beginAssistantMessage() -> UUID {
