@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import ConduitCore
 
 @MainActor
@@ -328,7 +329,7 @@ final class RuntimeManager: ObservableObject {
             guard let self else { return }
             do {
                 try await self.client.streamMessage(request: request) { event in
-                    Task { @MainActor in
+                    await MainActor.run {
                         guard self.isCurrent(streamGeneration),
                               self.activePrompt?.streamAttempt == streamAttempt else { return }
                         self.handle(event: event, assistantID: assistantID)
@@ -496,9 +497,6 @@ final class RuntimeManager: ObservableObject {
                     ConduitLog.error("Health check failed; restarting sidecar")
                     self.restart()
                     return
-                } else if appModel.status == .error {
-                    appModel.status = .ready
-                    appModel.statusDetail = "Runtime recovered"
                 }
             }
         }
@@ -521,13 +519,26 @@ final class RuntimeManager: ObservableObject {
     private func terminate(_ process: Process?) {
         guard let process, process.isRunning else { return }
         process.terminate()
+        Task { [process] in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            guard process.isRunning else { return }
+            _ = Darwin.kill(process.processIdentifier, SIGKILL)
+        }
     }
 
     private func waitForTermination(_ process: Process?) async {
         guard let process, process.isRunning else { return }
-        process.terminate()
-        while process.isRunning && !Task.isCancelled {
-            try? await Task.sleep(nanoseconds: 50_000_000)
+        terminate(process)
+        let deadline = Date().addingTimeInterval(1)
+        while process.isRunning && Date() < deadline {
+            do {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            } catch {
+                break
+            }
+        }
+        if process.isRunning {
+            _ = Darwin.kill(process.processIdentifier, SIGKILL)
         }
     }
 

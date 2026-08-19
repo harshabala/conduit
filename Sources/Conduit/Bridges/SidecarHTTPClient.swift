@@ -165,7 +165,7 @@ actor SidecarHTTPClient {
 
     func streamMessage(
         request: MessageRequestDTO,
-        onEvent: @escaping @Sendable (RuntimeSSEEvent) -> Void
+        onEvent: @escaping @Sendable (RuntimeSSEEvent) async -> Void
     ) async throws {
         do {
             let url = baseURL.appendingPathComponent("v1/message")
@@ -202,7 +202,7 @@ actor SidecarHTTPClient {
                 guard trimmed.hasPrefix("data:") || trimmed.hasPrefix("{") else { continue }
 
                 let event = RuntimeSSEParser.parse(dataLine: trimmed)
-                onEvent(event)
+                await onEvent(event)
                 switch tracker.consume(event) {
                 case .continueReading:
                     continue
