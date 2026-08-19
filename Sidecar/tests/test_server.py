@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "conduit_runtime"))
 
 from server import redact, stream_openai, stream_upstream_sse  # noqa: E402
+from super_engines import cancel_hermes_run, hermes_status  # noqa: E402
 
 
 class _Response:
@@ -63,6 +64,26 @@ class ServerTests(unittest.TestCase):
         self.assertIn('"assistant.delta"', body)
         self.assertIn('"assistant.completed"', body)
         self.assertIn('"done"', body)
+
+    @mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes")
+    @mock.patch("super_engines.run_cmd", return_value=(1, "hermes 1.2.3", "version failed"))
+    def test_failed_hermes_version_output_is_unavailable(self, _run_cmd, _hermes_bin):
+        status = hermes_status()
+
+        self.assertFalse(status["installed"])
+        self.assertIsNone(status["path"])
+        self.assertIsNone(status["version"])
+
+    def test_cancel_hermes_run_terminates_registered_process(self):
+        process = mock.Mock()
+        process.poll.return_value = None
+        process.returncode = -15
+
+        with mock.patch.dict("super_engines._ACTIVE_HERMES_PROCESSES", {"run-1": process}):
+            result = cancel_hermes_run("run-1")
+
+        self.assertTrue(result["cancelled"])
+        process.terminate.assert_called_once_with()
 
 
 if __name__ == "__main__":

@@ -31,6 +31,7 @@ try:
         dayflow_timeline,
         hermes_chat,
         hermes_status,
+        cancel_hermes_run,
         install_cua_via_hermes,
         super_status,
     )
@@ -42,6 +43,7 @@ except ImportError:
             dayflow_timeline,
             hermes_chat,
             hermes_status,
+            cancel_hermes_run,
             install_cua_via_hermes,
             super_status,
         )
@@ -52,6 +54,7 @@ except ImportError:
         cua_status = None  # type: ignore
         dayflow_timeline = None  # type: ignore
         install_cua_via_hermes = None  # type: ignore
+        cancel_hermes_run = None  # type: ignore
 
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_\-]{10,}"),
@@ -348,6 +351,10 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, install_cua_via_hermes())
             return
 
+        if path == "/v1/super/hermes/cancel" and cancel_hermes_run:
+            self._send_json(200, cancel_hermes_run(req.get("run_id")))
+            return
+
         if path == "/v1/super/hermes/chat" and hermes_chat:
             prompt = req.get("prompt") or req.get("query") or ""
             result = hermes_chat(
@@ -356,6 +363,7 @@ class Handler(BaseHTTPRequestHandler):
                 toolsets=req.get("toolsets"),
                 computer_use=bool(req.get("computer_use")),
                 timeout=int(req.get("timeout") or 180),
+                run_id=req.get("run_id"),
             )
             self._send_json(200 if result.get("ok") else 502, result)
             return

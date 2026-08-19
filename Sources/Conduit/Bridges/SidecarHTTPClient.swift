@@ -245,16 +245,26 @@ actor SidecarHTTPClient {
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
 
-    func hermesChat(prompt: String, computerUse: Bool) async throws -> String {
+    func hermesChat(prompt: String, computerUse: Bool, runID: String) async throws -> String {
         let body: [String: Any] = [
             "prompt": prompt,
-            "computer_use": computerUse
+            "computer_use": computerUse,
+            "run_id": runID
         ]
         let data = try await post(path: "/v1/super/hermes/chat", body: body)
         if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
             return (obj["text"] as? String) ?? (obj["error"] as? String) ?? "No response"
         }
         return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    func cancelHermesRun(runID: String) async throws -> Bool {
+        let data = try await post(
+            path: "/v1/super/hermes/cancel",
+            body: ["run_id": runID]
+        )
+        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return object?["cancelled"] as? Bool ?? false
     }
 
     // MARK: Private HTTP helpers (custom session)

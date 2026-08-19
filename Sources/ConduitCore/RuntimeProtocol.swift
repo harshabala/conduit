@@ -119,6 +119,20 @@ public enum RuntimeSSEEvent: Sendable {
     case unknown
 }
 
+/// Delivers stream events in the same order they are received and waits for each
+/// consumer application before allowing the next event through.
+public struct RuntimeSSEOrderedDelivery: Sendable {
+    private let onEvent: @Sendable (RuntimeSSEEvent) async -> Void
+
+    public init(_ onEvent: @escaping @Sendable (RuntimeSSEEvent) async -> Void) {
+        self.onEvent = onEvent
+    }
+
+    public func deliver(_ event: RuntimeSSEEvent) async {
+        await onEvent(event)
+    }
+}
+
 public enum RuntimeSSEStreamDecision: Equatable, Sendable {
     case continueReading
     case completed
@@ -152,6 +166,11 @@ public struct RuntimeSSEStreamTracker: Sendable {
 }
 
 public enum RuntimeLifecyclePolicy {
+    public enum HealthLoopAction: Equatable, Sendable {
+        case wait
+        case restart
+    }
+
     public static func shouldStart(
         startupInFlight: Bool,
         processRunning: Bool,
@@ -166,6 +185,14 @@ public enum RuntimeLifecyclePolicy {
         taskCancelled: Bool
     ) -> Bool {
         !taskCancelled && generation == currentGeneration
+    }
+
+    public static func healthLoopAction(
+        isStreaming: Bool,
+        healthSucceeded: Bool
+    ) -> HealthLoopAction {
+        guard !isStreaming, !healthSucceeded else { return .wait }
+        return .restart
     }
 }
 
@@ -214,7 +241,18 @@ public enum HermesReadiness: Equatable, Sendable {
                 detail: detail ?? "Hermes is not installed. Install it to use Full agent."
             )
         }
-        return .ready(version: version)
+        guard let version else {
+            return .unavailable(
+                detail: detail ?? "Hermes version could not be verified."
+            )
+        }
+        let usableVersion = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !usableVersion.isEmpty else {
+            return .unavailable(
+                detail: detail ?? "Hermes version could not be verified."
+            )
+        }
+        return .ready(version: usableVersion)
     }
 }
 

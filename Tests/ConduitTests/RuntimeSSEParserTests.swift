@@ -105,6 +105,50 @@ final class RuntimeLifecyclePolicyTests: XCTestCase {
             )
         )
     }
+
+    func testHealthyHealthLoopProbeDoesNotPublishRecoveryByItself() {
+        XCTAssertEqual(
+            RuntimeLifecyclePolicy.healthLoopAction(
+                isStreaming: false,
+                healthSucceeded: true
+            ),
+            .wait
+        )
+    }
+}
+
+final class RuntimeSSEDeliveryTests: XCTestCase {
+    func testOrderedDeliveryAwaitsAsyncEventApplication() async {
+        let recorder = DeliveryRecorder()
+        let delivery = RuntimeSSEOrderedDelivery { event in
+            try? await Task.sleep(nanoseconds: 1_000_000)
+            await recorder.append(event)
+        }
+
+        await delivery.deliver(.assistantDelta("first"))
+        await delivery.deliver(.assistantCompleted("complete"))
+
+        let events = await recorder.events
+        XCTAssertEqual(events.count, 2)
+        if case .assistantDelta(let text) = events[0] {
+            XCTAssertEqual(text, "first")
+        } else {
+            XCTFail("expected delta first")
+        }
+        if case .assistantCompleted(let text) = events[1] {
+            XCTAssertEqual(text, "complete")
+        } else {
+            XCTFail("expected completion second")
+        }
+    }
+}
+
+private actor DeliveryRecorder {
+    private(set) var events: [RuntimeSSEEvent] = []
+
+    func append(_ event: RuntimeSSEEvent) {
+        events.append(event)
+    }
 }
 
 final class RuntimeChatRetryPolicyTests: XCTestCase {
@@ -146,6 +190,17 @@ final class HermesReadinessTests: XCTestCase {
         )
 
         XCTAssertTrue(readiness.isUsable)
+    }
+
+    func testHermesWithoutUsableVersionIsUnavailable() {
+        let readiness = HermesReadiness.fromStatus(
+            installed: true,
+            version: nil,
+            detail: "Hermes version check failed"
+        )
+
+        XCTAssertFalse(readiness.isUsable)
+        XCTAssertEqual(readiness.detail, "Hermes version check failed")
     }
 }
 

@@ -8,6 +8,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -72,6 +73,47 @@ def hermes_bin() -> Optional[str]:
     return resolve_bin("hermes")
 
 
+_ACTIVE_HERMES_PROCESSES: Dict[str, subprocess.Popen] = {}
+_ACTIVE_HERMES_PROCESSES_LOCK = threading.Lock()
+
+
+def _terminate_process(process: subprocess.Popen, *, grace_seconds: float = 2.0) -> None:
+    """Stop a Hermes process without leaving a child behind."""
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=grace_seconds)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        try:
+            process.wait(timeout=grace_seconds)
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def cancel_hermes_run(run_id: Optional[str]) -> Dict[str, Any]:
+    """Terminate a registered Hermes run, or safely report that it is gone."""
+    key = run_id.strip() if isinstance(run_id, str) else ""
+    if not key:
+        return {"cancelled": False, "run_id": run_id, "message": "No active Hermes run."}
+
+    with _ACTIVE_HERMES_PROCESSES_LOCK:
+        process = _ACTIVE_HERMES_PROCESSES.pop(key, None)
+    if process is None:
+        return {"cancelled": False, "run_id": key, "message": "No active Hermes run."}
+
+    try:
+        _terminate_process(process)
+    except Exception as exc:
+        return {
+            "cancelled": False,
+            "run_id": key,
+            "message": f"Could not stop Hermes run: {exc}",
+        }
+    return {"cancelled": True, "run_id": key}
+
+
 def cua_driver_bin() -> Optional[str]:
     return resolve_bin("cua-driver")
 
@@ -98,12 +140,28 @@ def hermes_status() -> Dict[str, Any]:
     if not path:
         return {"installed": False, "path": None, "version": None}
     code, out, err = run_cmd([path, "version"], timeout=20)
-    text = (out or err).strip().splitlines()
+    version = next(
+        (line.strip() for line in (out or "").splitlines() if line.strip()),
+        None,
+    )
+    if version is None:
+        version = next(
+            (line.strip() for line in (err or "").splitlines() if line.strip()),
+            None,
+        )
+    detail = (out or err).strip()[:500]
+    if code != 0 or not version:
+        return {
+            "installed": False,
+            "path": None,
+            "version": None,
+            "detail": detail or "Hermes version could not be verified.",
+        }
     return {
-        "installed": code == 0 or bool(out or err),
+        "installed": True,
         "path": path,
-        "version": text[0] if text else "unknown",
-        "detail": (out or err)[:500],
+        "version": version,
+        "detail": detail,
     }
 
 
@@ -171,6 +229,7 @@ def hermes_chat(
     toolsets: Optional[str] = None,
     computer_use: bool = False,
     timeout: int = 180,
+    run_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     hermes = hermes_bin()
     if not hermes:
@@ -186,7 +245,47 @@ def hermes_chat(
     if ts:
         args.extend(["-t", ts])
 
-    code, out, err = run_cmd(args, timeout=timeout)
+    key = run_id.strip() if isinstance(run_id, str) else ""
+    process: Optional[subprocess.Popen] = None
+    code = 127
+    out = ""
+    err = ""
+    try:
+        process = subprocess.Popen(
+            args,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=os.environ.copy(),
+        )
+        if key:
+            with _ACTIVE_HERMES_PROCESSES_LOCK:
+                _ACTIVE_HERMES_PROCESSES[key] = process
+        try:
+            out, err = process.communicate(timeout=timeout)
+            code = process.returncode
+        except subprocess.TimeoutExpired as exc:
+            out = getattr(exc, "output", "") or ""
+            err = getattr(exc, "stderr", "") or ""
+            _terminate_process(process)
+            try:
+                trailing_out, trailing_err = process.communicate(timeout=2)
+                out += trailing_out or ""
+                err += trailing_err or ""
+            except subprocess.TimeoutExpired:
+                out += ""
+                err += "timeout"
+            code = 124
+    except FileNotFoundError:
+        code, err = 127, "not found"
+    except OSError as exc:
+        code, err = 127, str(exc)
+    finally:
+        if process is not None and key:
+            with _ACTIVE_HERMES_PROCESSES_LOCK:
+                if _ACTIVE_HERMES_PROCESSES.get(key) is process:
+                    _ACTIVE_HERMES_PROCESSES.pop(key, None)
+
     # Quiet mode prints response + session_id lines
     lines = [ln for ln in (out or "").splitlines() if ln.strip()]
     # Drop session_id footer if present
