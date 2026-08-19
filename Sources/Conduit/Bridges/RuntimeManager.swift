@@ -2,6 +2,15 @@ import Foundation
 import Darwin
 import ConduitCore
 
+enum RuntimeProcessTermination {
+    static func waitUntilExit(_ process: Process) async {
+        guard process.isRunning else { return }
+        await Task.detached(priority: .utility) {
+            process.waitUntilExit()
+        }.value
+    }
+}
+
 @MainActor
 final class RuntimeManager: ObservableObject {
     private struct PendingPrompt {
@@ -531,8 +540,10 @@ final class RuntimeManager: ObservableObject {
 
             process.terminate()
             try? await Task.sleep(nanoseconds: 1_000_000_000)
-            guard process.isRunning else { return }
-            _ = Darwin.kill(process.processIdentifier, SIGKILL)
+            if process.isRunning {
+                _ = Darwin.kill(process.processIdentifier, SIGKILL)
+            }
+            await RuntimeProcessTermination.waitUntilExit(process)
         }
         terminationTask = task
     }
