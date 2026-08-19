@@ -15,6 +15,8 @@ final class RuntimeManager: ObservableObject {
     private var client: SidecarHTTPClient
     private var process: Process?
     private var startupTask: Task<Void, Never>?
+    private var terminationTask: Task<Void, Never>?
+    private var terminationSequence: UInt64 = 0
     private var healthTask: Task<Void, Never>?
     private var streamTask: Task<Void, Never>?
     private var lifecycleGeneration: UInt64 = 0
@@ -53,7 +55,7 @@ final class RuntimeManager: ObservableObject {
     }
 
     func stop() {
-        invalidateLifecycle(keepProcessForRestart: false)
+        invalidateLifecycle()
         appModel?.isStreaming = false
         appModel?.status = .paused
         appModel?.statusDetail = "Runtime stopped"
@@ -61,7 +63,7 @@ final class RuntimeManager: ObservableObject {
 
     func restart() {
         guard appModel != nil else { return }
-        invalidateLifecycle(keepProcessForRestart: true)
+        invalidateLifecycle()
         beginStartup()
     }
 
@@ -110,9 +112,13 @@ final class RuntimeManager: ObservableObject {
         do {
             guard isCurrent(generation) else { return }
 
-            // Restart waits for the process from the previous generation to leave the port.
+            // Keep the process lifecycle serialized: every owned process is represented by
+            // the tracked termination task before a new generation can launch.
             let previousProcess = takeOwnedProcess()
-            await waitForTermination(previousProcess)
+            scheduleTermination(previousProcess)
+            if terminationTask != nil {
+                await awaitPriorTermination()
+            }
             guard isCurrent(generation) else { return }
 
             await client.configure(port: port, authToken: token, generation: generation)
@@ -121,7 +127,7 @@ final class RuntimeManager: ObservableObject {
             let process = try launchSidecar(port: port, token: token, nonce: nonce)
             launchedProcess = process
             guard isCurrent(generation) else {
-                terminate(process)
+                scheduleTermination(process)
                 return
             }
             self.process = process
@@ -150,7 +156,7 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    private func invalidateLifecycle(keepProcessForRestart: Bool) {
+    private func invalidateLifecycle() {
         lifecycleGeneration &+= 1
         startupTask?.cancel()
         startupTask = nil
@@ -166,10 +172,8 @@ final class RuntimeManager: ObservableObject {
             activePrompt = nil
         }
 
-        if !keepProcessForRestart {
-            let ownedProcess = takeOwnedProcess()
-            terminate(ownedProcess)
-        }
+        let ownedProcess = takeOwnedProcess()
+        scheduleTermination(ownedProcess)
     }
 
     func cancelStream() {
@@ -516,29 +520,29 @@ final class RuntimeManager: ObservableObject {
         return ownedProcess
     }
 
-    private func terminate(_ process: Process?) {
+    private func scheduleTermination(_ process: Process?) {
         guard let process, process.isRunning else { return }
-        process.terminate()
-        Task { [process] in
+
+        terminationSequence &+= 1
+        let previousTermination = terminationTask
+        let task = Task { [process] in
+            await previousTermination?.value
+            guard process.isRunning else { return }
+
+            process.terminate()
             try? await Task.sleep(nanoseconds: 1_000_000_000)
             guard process.isRunning else { return }
             _ = Darwin.kill(process.processIdentifier, SIGKILL)
         }
+        terminationTask = task
     }
 
-    private func waitForTermination(_ process: Process?) async {
-        guard let process, process.isRunning else { return }
-        terminate(process)
-        let deadline = Date().addingTimeInterval(1)
-        while process.isRunning && Date() < deadline {
-            do {
-                try await Task.sleep(nanoseconds: 50_000_000)
-            } catch {
-                break
-            }
-        }
-        if process.isRunning {
-            _ = Darwin.kill(process.processIdentifier, SIGKILL)
+    private func awaitPriorTermination() async {
+        while let task = terminationTask {
+            let sequence = terminationSequence
+            await task.value
+            guard terminationSequence == sequence else { continue }
+            terminationTask = nil
         }
     }
 
@@ -547,7 +551,7 @@ final class RuntimeManager: ObservableObject {
               isCurrent(generation),
               self.process === process else { return }
         self.process = nil
-        terminate(process)
+        scheduleTermination(process)
     }
 }
 
