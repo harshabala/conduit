@@ -51,6 +51,15 @@ final class RuntimeSSEParserTests: XCTestCase {
         )
     }
 
+    func testRejectsBareJSONWithoutSSEDataField() {
+        let result = RuntimeSSEParser.parse(
+            line: #"{"type":"assistant.delta","payload":{"text":"unsafe"}}"#
+        )
+        guard case .event(.malformed("Unexpected SSE field")) = result else {
+            return XCTFail("Bare JSON must not be accepted as SSE")
+        }
+    }
+
     func testValidUnknownExtensionEventRemainsNonTerminal() {
         let result = RuntimeSSEParser.parse(
             line: #"data: {"type":"runtime.metrics","payload":{"tokens":12}}"#
@@ -239,6 +248,25 @@ final class RuntimeMessageRequestTests: XCTestCase {
             JSONSerialization.jsonObject(with: JSONEncoder().encode(request)) as? [String: Any]
         )
         XCTAssertEqual(object["run_id"] as? String, "chat-run-1")
+    }
+
+    func testHermesCancellationResultDecodesTypedPayload() throws {
+        let data = Data(
+            #"{"run_id":"run-1","status":"confirmed_stopped","confirmed":true,"retryable":false,"message":"Hermes stopped."}"#.utf8
+        )
+
+        let result = try JSONDecoder().decode(HermesCancellationResultDTO.self, from: data)
+
+        XCTAssertEqual(
+            result,
+            HermesCancellationResultDTO(
+                runID: "run-1",
+                status: "confirmed_stopped",
+                confirmed: true,
+                retryable: false,
+                message: "Hermes stopped."
+            )
+        )
     }
 }
 

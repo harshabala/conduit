@@ -22,6 +22,13 @@ AUTH_TOKEN = __import__("os").environ.get("CONDUIT_SIDECAR_TOKEN", "")
 ALLOW_INSECURE = __import__("os").environ.get("CONDUIT_ALLOW_INSECURE", "") == "1"
 # Process identity for anti-hijack: app mints CONDUIT_SIDECAR_NONCE at spawn; health echoes it
 SIDECAR_NONCE = __import__("os").environ.get("CONDUIT_SIDECAR_NONCE", "")
+HERMES_CANCELLATION_STATUSES = {
+    "confirmed_stopped",
+    "already_exited",
+    "pending",
+    "termination_failed",
+    "not_found",
+}
 
 
 # Super engines (Hermes / CUA / Dayflow)
@@ -352,7 +359,20 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/v1/super/hermes/cancel" and cancel_hermes_run:
-            self._send_json(200, cancel_hermes_run(req.get("run_id")))
+            run_id = req.get("run_id")
+            result = cancel_hermes_run(run_id)
+            if result.get("status") not in HERMES_CANCELLATION_STATUSES:
+                log("Hermes cancellation returned a status outside the typed contract")
+                result = {
+                    "run_id": run_id,
+                    "status": "termination_failed",
+                    "confirmed": False,
+                    "retryable": True,
+                    "message": "Hermes cancellation state could not be verified. Retry stopping it.",
+                }
+                self._send_json(500, result)
+                return
+            self._send_json(200, result)
             return
 
         if path == "/v1/super/hermes/chat" and hermes_chat:

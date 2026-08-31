@@ -287,9 +287,6 @@ public enum RuntimeSSEParser {
             payload = ""
         } else if trimmed.hasPrefix("data:") {
             payload = String(trimmed.dropFirst(5)).trimmingCharacters(in: .whitespaces)
-        } else if trimmed.hasPrefix("{") {
-            // Keep compatibility with the sidecar's original bare-JSON framing.
-            payload = trimmed
         } else {
             return .event(.malformed("Unexpected SSE field"))
         }

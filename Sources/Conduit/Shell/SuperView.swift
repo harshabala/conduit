@@ -23,9 +23,11 @@ final class SuperPanelModel: ObservableObject {
     @Published private(set) var operation: SuperOperation = .idle
     @Published var log: String = ""
     @Published var computerUsePrompt: String = "Describe the focused window and suggest the next work step."
+    @Published private(set) var canRetryHermesCancellation = false
     private var hermesTask: Task<Void, Never>?
     private var hermesGeneration: UInt64 = 0
     private var hermesRunID: String?
+    private var hermesCancellation: HermesRunCancellation?
 
     var busy: Bool { operation != .idle }
     var isHermesRunning: Bool { operation == .runningHermes }
@@ -159,9 +161,11 @@ final class SuperPanelModel: ObservableObject {
                 "[Conduit work context — use as background; do not invent facts beyond this]\n\(preamble)\n\n\(prompt)"
         }
         let cancellation = HermesRunCancellation {
-            _ = try? await client.cancelHermesRun(runID: runID)
+            try await client.cancelHermesRun(runID: runID)
         }
         hermesRunID = runID
+        hermesCancellation = cancellation
+        canRetryHermesCancellation = false
         operation = .runningHermes
         hermesTask = Task { @MainActor [weak self] in
             await withTaskCancellationHandler {
@@ -175,20 +179,18 @@ final class SuperPanelModel: ObservableObject {
                     guard let self, self.hermesGeneration == generation else { return }
                     self.log = text
                     appModel.appendAgentResult(prompt: sourcePrompt, result: text)
+                    self.finishHermesRun()
                 } catch is CancellationError {
-                    await cancellation.cancelAndWait()
-                    guard let self, self.hermesGeneration == generation else { return }
-                    self.log = "Agent stopped."
+                    guard let self else { return }
+                    await self.resolveHermesCancellation(
+                        cancellation,
+                        runID: runID,
+                        generation: generation
+                    )
                 } catch {
                     guard let self, self.hermesGeneration == generation else { return }
                     self.log = "Agent error: \(error.localizedDescription)"
-                }
-
-                guard let self, self.hermesGeneration == generation else { return }
-                self.hermesTask = nil
-                self.hermesRunID = nil
-                if self.operation == .runningHermes || self.operation == .cancellingHermes {
-                    self.operation = .idle
+                    self.finishHermesRun()
                 }
             } onCancel: {
                 cancellation.requestCancellation()
@@ -197,20 +199,64 @@ final class SuperPanelModel: ObservableObject {
     }
 
     func cancelHermesRun() async {
-        guard operation == .runningHermes,
-              hermesRunID != nil,
-              let task = hermesTask else { return }
-        operation = .cancellingHermes
-        log = "Stopping agent…"
-        task.cancel()
-        await task.value
-        // The Hermes task owns cleanup and only returns after its bounded,
-        // authenticated cancellation request has completed.
-        if operation == .cancellingHermes {
-            hermesTask = nil
-            hermesRunID = nil
+        guard let runID = hermesRunID,
+              let cancellation = hermesCancellation else { return }
+
+        if operation == .runningHermes, let task = hermesTask {
+            operation = .cancellingHermes
+            canRetryHermesCancellation = false
+            log = "Stopping agent…"
+            task.cancel()
+            await task.value
+            return
+        }
+
+        guard operation == .cancellingHermes, canRetryHermesCancellation else { return }
+        canRetryHermesCancellation = false
+        log = "Retrying stop…"
+        await resolveHermesCancellation(
+            cancellation,
+            runID: runID,
+            generation: hermesGeneration
+        )
+    }
+
+    private func resolveHermesCancellation(
+        _ cancellation: HermesRunCancellation,
+        runID: String,
+        generation: UInt64
+    ) async {
+        let outcome: Result<HermesCancellationResultDTO, Error>
+        do {
+            outcome = .success(try await cancellation.cancelAndWait())
+        } catch {
+            outcome = .failure(error)
+        }
+
+        guard hermesGeneration == generation, hermesRunID == runID else { return }
+        hermesTask = nil
+        switch outcome {
+        case .success(let result) where result.confirmed:
+            log = result.message
+            finishHermesRun()
+        case .success(let result):
+            operation = .cancellingHermes
+            canRetryHermesCancellation = result.retryable
+            log = "\(result.message) Retry stop to try again."
+        case .failure(let error):
+            operation = .cancellingHermes
+            canRetryHermesCancellation = true
+            log = "Couldn’t stop agent: \(error.localizedDescription). Retry stop to try again."
+        }
+    }
+
+    private func finishHermesRun() {
+        hermesTask = nil
+        hermesRunID = nil
+        hermesCancellation = nil
+        canRetryHermesCancellation = false
+        if operation == .runningHermes || operation == .cancellingHermes {
             operation = .idle
-            log = "Agent stopped."
         }
     }
 }
@@ -334,11 +380,14 @@ struct SuperView: View {
 
                 ConduitPrimaryButton(
                     title: panel.isHermesCancelling
-                        ? "Stopping agent…"
+                        ? (panel.canRetryHermesCancellation ? "Retry stop" : "Stopping agent…")
                         : (panel.isHermesRunning ? "Stop agent" : "Run agent once"),
-                    isEnabled: panel.hermesOK && (panel.operation == .idle || panel.isHermesRunning)
+                    isEnabled: panel.hermesOK
+                        && (panel.operation == .idle
+                            || panel.isHermesRunning
+                            || panel.canRetryHermesCancellation)
                 ) {
-                    if panel.isHermesRunning {
+                    if panel.isHermesRunning || panel.isHermesCancelling {
                         Task {
                             await panel.cancelHermesRun()
                         }

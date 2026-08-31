@@ -25,6 +25,19 @@ struct HermesStatusDTO: Decodable {
     let detail: String?
 }
 
+struct HermesCancellationResultDTO: Decodable, Equatable, Sendable {
+    let runID: String?
+    let status: String
+    let confirmed: Bool
+    let retryable: Bool
+    let message: String
+
+    enum CodingKeys: String, CodingKey {
+        case runID = "run_id"
+        case status, confirmed, retryable, message
+    }
+}
+
 struct CUAStatusDTO: Decodable {
     let installed: Bool?
     let path: String?
@@ -109,30 +122,71 @@ enum RuntimeClientError: LocalizedError {
 /// Owns one bounded, idempotent sidecar cancellation request. The nonisolated
 /// entry point is safe to call from Swift task cancellation handlers.
 actor HermesRunCancellation {
-    private let cancelOperation: @Sendable () async -> Void
-    private var cancellationTask: Task<Void, Never>?
+    private let pendingRetryDelaysNanoseconds: [UInt64]
+    private let cancelOperation: @Sendable () async throws -> HermesCancellationResultDTO
+    private var cancellationTask: Task<HermesCancellationResultDTO, Error>?
+    private var cancellationTaskID: UInt64 = 0
+    private var confirmedResult: HermesCancellationResultDTO?
 
-    init(cancelOperation: @escaping @Sendable () async -> Void) {
+    init(
+        pendingRetryDelaysNanoseconds: [UInt64] = [150_000_000, 350_000_000, 750_000_000],
+        cancelOperation: @escaping @Sendable () async throws -> HermesCancellationResultDTO
+    ) {
+        self.pendingRetryDelaysNanoseconds = pendingRetryDelaysNanoseconds
         self.cancelOperation = cancelOperation
     }
 
-    func cancelAndWait() async {
-        if let cancellationTask {
-            await cancellationTask.value
-            return
+    func cancelAndWait() async throws -> HermesCancellationResultDTO {
+        if let confirmedResult {
+            return confirmedResult
         }
+        startCancellationIfNeeded()
+        guard let cancellationTask else {
+            throw RuntimeClientError.streamFailed("Hermes cancellation did not start")
+        }
+        let taskID = cancellationTaskID
 
-        let operation = cancelOperation
-        let task = Task {
-            await operation()
+        do {
+            let result = try await cancellationTask.value
+            if cancellationTaskID == taskID {
+                self.cancellationTask = nil
+            }
+            if result.confirmed {
+                confirmedResult = result
+            }
+            return result
+        } catch {
+            if cancellationTaskID == taskID {
+                self.cancellationTask = nil
+            }
+            throw error
         }
-        cancellationTask = task
-        await task.value
+    }
+
+    private func startCancellationIfNeeded() {
+        guard cancellationTask == nil, confirmedResult == nil else { return }
+        let operation = cancelOperation
+        let retryDelays = pendingRetryDelaysNanoseconds
+        cancellationTaskID &+= 1
+        cancellationTask = Task {
+            var result = try await operation()
+            for delay in retryDelays where !result.confirmed && result.status == "pending" {
+                if delay > 0 {
+                    try await Task.sleep(nanoseconds: delay)
+                }
+                result = try await operation()
+            }
+            return result
+        }
+    }
+
+    private func beginCancellation() {
+        startCancellationIfNeeded()
     }
 
     nonisolated func requestCancellation() {
         Task {
-            await cancelAndWait()
+            await beginCancellation()
         }
     }
 }
@@ -292,14 +346,13 @@ actor SidecarHTTPClient {
         return String(data: data, encoding: .utf8) ?? ""
     }
 
-    func cancelHermesRun(runID: String) async throws -> Bool {
+    func cancelHermesRun(runID: String) async throws -> HermesCancellationResultDTO {
         let data = try await post(
             path: "/v1/super/hermes/cancel",
             body: ["run_id": runID],
-            timeoutInterval: 3
+            timeoutInterval: 7
         )
-        let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        return object?["cancelled"] as? Bool ?? false
+        return try JSONDecoder().decode(HermesCancellationResultDTO.self, from: data)
     }
 
     // MARK: Private HTTP helpers (custom session)
