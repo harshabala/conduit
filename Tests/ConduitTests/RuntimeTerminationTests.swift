@@ -401,6 +401,23 @@ final class RuntimeTerminationTests: XCTestCase {
         XCTAssertTrue(owner.permitsOwnedSidecarShutdown)
     }
 
+    func testConfirmedTimeoutPrefersCanonicalMessageOverCapturedDiagnostics() throws {
+        let body = Data(
+            #"{"ok":false,"code":124,"error":"timeout","message":"Hermes execution timed out.","text":"complete output","stderr":"complete stderr","termination":{"run_id":"timeout-run","status":"confirmed_stopped","confirmed":true,"retryable":false,"message":"Hermes execution timed out."}}"#.utf8
+        )
+
+        XCTAssertThrowsError(
+            try HermesChatResponsePolicy.output(data: body, statusCode: 502)
+        ) { error in
+            guard let failure = error as? HermesExecutionTerminationError else {
+                return XCTFail("Expected typed timeout cleanup, got \(error)")
+            }
+            XCTAssertEqual(failure.localizedDescription, "Hermes execution timed out.")
+            XCTAssertEqual(failure.result.status, "confirmed_stopped")
+            XCTAssertTrue(failure.result.confirmed)
+        }
+    }
+
     func testAdvancedTransportCancellationUsesCancellationOwnershipPath() {
         XCTAssertTrue(
             SidecarTransportCancellationPolicy.isCancellation(

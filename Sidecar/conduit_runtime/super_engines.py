@@ -581,6 +581,14 @@ def install_cua_via_hermes() -> Dict[str, Any]:
     }
 
 
+def _subprocess_text(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, (bytes, bytearray)):
+        return bytes(value).decode("utf-8", errors="replace")
+    return str(value)
+
+
 def hermes_chat(
     prompt: str,
     *,
@@ -639,6 +647,7 @@ def hermes_chat(
     err = ""
     error_code: Optional[str] = None
     primary_failure: Optional[Tuple[int, str, str]] = None
+    failure_message: Optional[str] = None
     termination_result: Optional[Dict[str, Any]] = None
     registry_registered = False
     try:
@@ -690,11 +699,13 @@ def hermes_chat(
             err = registration
         else:
             try:
-                out, err = process.communicate(timeout=timeout)
+                captured_out, captured_err = process.communicate(timeout=timeout)
+                out = _subprocess_text(captured_out)
+                err = _subprocess_text(captured_err)
                 code = process.returncode
             except subprocess.TimeoutExpired as exc:
-                out = getattr(exc, "output", "") or ""
-                err = getattr(exc, "stderr", "") or ""
+                out = _subprocess_text(getattr(exc, "output", None))
+                err = _subprocess_text(getattr(exc, "stderr", None))
                 primary_failure = (
                     124,
                     "timeout",
@@ -707,11 +718,12 @@ def hermes_chat(
                 else:
                     error_code = "timeout"
                     try:
-                        trailing_out, trailing_err = process.communicate(timeout=2)
-                        out += trailing_out or ""
-                        err += trailing_err or ""
-                    except subprocess.TimeoutExpired:
-                        err += "timeout"
+                        complete_out, complete_err = process.communicate(timeout=2)
+                        out = _subprocess_text(complete_out)
+                        err = _subprocess_text(complete_err)
+                    except subprocess.TimeoutExpired as follow_up:
+                        out = _subprocess_text(getattr(follow_up, "output", None))
+                        err = _subprocess_text(getattr(follow_up, "stderr", None))
                 code = 124
     except OSError as exc:
         code = 127
@@ -726,9 +738,11 @@ def hermes_chat(
         elif registry_registered:
             finished = _HERMES_RUN_REGISTRY.finish(key, process)
             if finished and termination_result and not termination_result["confirmed"]:
-                if primary_failure is not None:
-                    code, error_code, err = primary_failure
-                cleanup_detail = (err or out or "").strip()[:500]
+                cleanup_detail = (
+                    primary_failure[2]
+                    if primary_failure is not None
+                    else (err or out or "").strip()[:500]
+                )
                 termination_result = _cancellation_payload(
                     key,
                     "already_exited",
@@ -746,6 +760,20 @@ def hermes_chat(
                 termination_result = _HERMES_RUN_REGISTRY.cancel(key)
         else:
             _HERMES_RUN_REGISTRY.abandon_reservation(key)
+
+        if (
+            primary_failure is not None
+            and termination_result is not None
+            and termination_result["confirmed"]
+        ):
+            code, error_code, failure_message = primary_failure
+            termination_result = _cancellation_payload(
+                key,
+                termination_result["status"],
+                failure_message,
+            )
+            if termination_result["status"] == "already_exited" or not err.strip():
+                err = failure_message
 
         if termination_result and not termination_result["confirmed"]:
             error_code = "termination_failed"
@@ -771,6 +799,8 @@ def hermes_chat(
     }
     if error_code:
         result["error"] = error_code
+    if failure_message:
+        result["message"] = failure_message
     if termination_result:
         result["termination"] = termination_result
     return result

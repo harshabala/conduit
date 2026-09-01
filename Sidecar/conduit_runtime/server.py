@@ -460,7 +460,8 @@ class Handler(BaseHTTPRequestHandler):
                             "code": str(result.get("error") or "hermes_failed"),
                             "message": redact(
                                 str(
-                                    result.get("stderr")
+                                    result.get("message")
+                                    or result.get("stderr")
                                     or (termination or {}).get("message")
                                     or result.get("error")
                                     or text

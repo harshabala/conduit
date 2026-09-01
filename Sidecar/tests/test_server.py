@@ -95,6 +95,24 @@ class _TimeoutCommunicateProcess(_ScriptedProcess):
         return ("", "")
 
 
+class _ByteTimeoutCommunicateProcess(_ScriptedProcess):
+    def __init__(self, follow_up):
+        super().__init__(["exit"])
+        self._follow_up = follow_up
+        self.communicate_calls = 0
+
+    def communicate(self, timeout):
+        self.communicate_calls += 1
+        if self.communicate_calls == 1:
+            raise subprocess.TimeoutExpired(
+                "hermes",
+                timeout,
+                output=b"partial output",
+                stderr=b"partial stderr",
+            )
+        return self._follow_up
+
+
 class _DiesAfterFinalFailedPollProcess(_ScriptedProcess):
     """Exit immediately after TERM/KILL's last unsuccessful liveness poll."""
 
@@ -186,6 +204,7 @@ class ServerTests(unittest.TestCase):
         expected_code,
         expected_process_code,
         expected_message,
+        expected_termination_status="already_exited",
     ):
         rest_raw = json.dumps({"prompt": "hello", "run_id": run_id}).encode()
         rest_handler = Handler.__new__(Handler)
@@ -208,9 +227,10 @@ class ServerTests(unittest.TestCase):
         termination = rest["termination"]
         self.assertEqual(rest["code"], expected_process_code)
         self.assertEqual(rest["error"], expected_code)
-        self.assertEqual(rest["stderr"], expected_message)
+        self.assertIn("message", rest)
+        self.assertEqual(rest["message"], expected_message)
         self.assertEqual(termination["run_id"], run_id)
-        self.assertEqual(termination["status"], "already_exited")
+        self.assertEqual(termination["status"], expected_termination_status)
         self.assertTrue(termination["confirmed"])
         self.assertFalse(termination["retryable"])
         self.assertEqual(termination["message"], expected_message)
@@ -251,7 +271,7 @@ class ServerTests(unittest.TestCase):
             if frame["type"] == "runtime.error"
         )
         self.assertEqual(runtime_error["code"], rest["error"])
-        self.assertEqual(runtime_error["message"], rest["stderr"])
+        self.assertEqual(runtime_error["message"], rest["message"])
         for field in ("run_id", "status", "confirmed", "retryable"):
             self.assertEqual(runtime_error[field], termination[field])
 
@@ -538,6 +558,81 @@ class ServerTests(unittest.TestCase):
             expected_process_code=124,
             expected_message="Hermes execution timed out.",
         )
+
+    def test_term_confirmed_timeout_is_canonical_in_rest_and_sse(self):
+        registry = self.make_registry()
+        process = _TimeoutCommunicateProcess(["exit"])
+        run_id = "run-timeout-term-confirmed"
+
+        with (
+            mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes"),
+            mock.patch("super_engines.subprocess.Popen", return_value=process),
+            mock.patch.object(super_engines, "_HERMES_RUN_REGISTRY", registry),
+            fake_process_groups(process),
+        ):
+            result = hermes_chat("hello", timeout=1, run_id=run_id)
+
+        self.assertEqual(process.communicate_calls, 2)
+        self.assertNotIn("partial", result["text"])
+        self.assert_rest_and_sse_failure_match(
+            result,
+            run_id=run_id,
+            expected_code="timeout",
+            expected_process_code=124,
+            expected_message="Hermes execution timed out.",
+            expected_termination_status="confirmed_stopped",
+        )
+
+    def test_byte_timeout_capture_normalizes_complete_follow_up_without_duplication(self):
+        follow_ups = [
+            (b"complete output", b"complete stderr"),
+            ("complete output", "complete stderr"),
+        ]
+
+        for index, follow_up in enumerate(follow_ups):
+            with self.subTest(follow_up_type=type(follow_up[0]).__name__):
+                registry = self.make_registry()
+                process = _ByteTimeoutCommunicateProcess(follow_up)
+                run_id = f"run-byte-timeout-{index}"
+
+                with (
+                    mock.patch(
+                        "super_engines.hermes_bin",
+                        return_value="/tmp/hermes",
+                    ),
+                    mock.patch(
+                        "super_engines.subprocess.Popen",
+                        return_value=process,
+                    ),
+                    mock.patch.object(
+                        super_engines,
+                        "_HERMES_RUN_REGISTRY",
+                        registry,
+                    ),
+                    fake_process_groups(process),
+                ):
+                    try:
+                        result = hermes_chat("hello", timeout=1, run_id=run_id)
+                    except TypeError as exc:
+                        self.fail(f"byte-valued timeout capture raised TypeError: {exc}")
+
+                self.assertEqual(process.communicate_calls, 2)
+                self.assertEqual(result["text"], "complete output")
+                self.assertEqual(result["stderr"], "complete stderr")
+                self.assertNotIn("partial", result["text"])
+                self.assertEqual(result["code"], 124)
+                self.assertEqual(result["error"], "timeout")
+                self.assertEqual(
+                    result["message"],
+                    "Hermes execution timed out.",
+                )
+                termination = result["termination"]
+                self.assertEqual(termination["status"], "confirmed_stopped")
+                self.assertTrue(termination["confirmed"])
+                self.assertEqual(
+                    termination["message"],
+                    "Hermes execution timed out.",
+                )
 
     def test_missing_hermes_returns_confirmed_prelaunch_termination(self):
         registry = self.make_registry()

@@ -43,6 +43,7 @@ private struct HermesChatResultDTO: Decodable {
     let text: String?
     let stderr: String?
     let error: String?
+    let message: String?
     let termination: HermesCancellationResultDTO?
 }
 
@@ -154,7 +155,12 @@ enum HermesChatResponsePolicy {
         let decoded = try? JSONDecoder().decode(HermesChatResultDTO.self, from: data)
         if let termination = decoded?.termination,
            !termination.confirmed || !(200...299).contains(statusCode) {
-            let executionMessage = [decoded?.stderr, decoded?.text, decoded?.error]
+            let executionMessage = [
+                decoded?.message,
+                decoded?.stderr,
+                decoded?.text,
+                decoded?.error,
+            ]
                 .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty }
             throw HermesExecutionTerminationError(
