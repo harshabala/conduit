@@ -26,12 +26,39 @@ final class RuntimeSSEParserTests: XCTestCase {
     func testError() {
         let line = #"data: {"type":"runtime.error","payload":{"code":"x","message":"nope"}}"#
         let event = RuntimeSSEParser.parse(dataLine: line)
-        if case .runtimeError(let code, let message) = event {
+        if case .runtimeError(let code, let message, let termination) = event {
             XCTAssertEqual(code, "x")
             XCTAssertEqual(message, "nope")
+            XCTAssertNil(termination)
         } else {
             XCTFail("expected error")
         }
+    }
+
+    func testPreLaunchErrorCarriesConfirmedTermination() {
+        let line = #"data: {"type":"runtime.error","payload":{"code":"hermes_not_installed","message":"Hermes is not installed.","run_id":"run-missing","status":"already_exited","confirmed":true,"retryable":false}}"#
+        let event = RuntimeSSEParser.parse(dataLine: line)
+
+        guard case .runtimeError(let code, let message, let termination) = event,
+              let termination else {
+            return XCTFail("expected typed pre-launch termination")
+        }
+        XCTAssertEqual(code, "hermes_not_installed")
+        XCTAssertEqual(message, "Hermes is not installed.")
+        XCTAssertEqual(termination.runID, "run-missing")
+        XCTAssertEqual(termination.status, "already_exited")
+        XCTAssertTrue(termination.confirmed)
+        XCTAssertFalse(termination.retryable)
+
+        var tracker = RuntimeSSEStreamTracker()
+        XCTAssertEqual(
+            tracker.consume(event),
+            .runtimeFailed(
+                code: code,
+                message: message,
+                termination: termination
+            )
+        )
     }
 
     func testMalformedDataFrameIsTerminal() {
@@ -101,8 +128,18 @@ final class RuntimeSSEParserTests: XCTestCase {
         var tracker = RuntimeSSEStreamTracker()
 
         XCTAssertEqual(
-            tracker.consume(.runtimeError(code: "provider", message: "failed")),
-            .runtimeFailed(code: "provider", message: "failed")
+            tracker.consume(
+                .runtimeError(
+                    code: "provider",
+                    message: "failed",
+                    termination: nil
+                )
+            ),
+            .runtimeFailed(
+                code: "provider",
+                message: "failed",
+                termination: nil
+            )
         )
         XCTAssertNotEqual(tracker.endOfStream(), .completed)
     }

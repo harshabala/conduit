@@ -734,6 +734,14 @@ final class RuntimeManager: ObservableObject {
                         self.streamTask = nil
                         self.finishStream(on: appModel, status: .ready, detail: "Stopped")
                     }
+                } catch let error as HermesExecutionTerminationError {
+                    self.applyHermesCancellationOutcome(
+                        .success(error.result),
+                        runID: hermesRunID ?? "",
+                        streamGeneration: streamGeneration,
+                        streamAttempt: streamAttempt,
+                        confirmedStatus: .error
+                    )
                 } catch let RuntimeClientError.runtime(code, message)
                     where code == "termination_failed" {
                     let result = HermesCancellationResultDTO(
@@ -809,7 +817,8 @@ final class RuntimeManager: ObservableObject {
         _ outcome: Result<HermesCancellationResultDTO, Error>,
         runID: String,
         streamGeneration: UInt64,
-        streamAttempt: UInt64
+        streamAttempt: UInt64,
+        confirmedStatus: AppStatus = .ready
     ) {
         guard lifecycleGeneration == streamGeneration,
               activePrompt?.streamAttempt == streamAttempt,
@@ -838,7 +847,7 @@ final class RuntimeManager: ObservableObject {
             if result.confirmed {
                 preservePromptForRetry(on: appModel)
                 clearHermesCancellation(runID: runID)
-                finishStream(on: appModel, status: .ready, detail: result.message)
+                finishStream(on: appModel, status: confirmedStatus, detail: result.message)
                 appModel.actionFeedback = result.message
             } else {
                 let message = "\(result.message) Press Stop again to retry."
@@ -878,7 +887,7 @@ final class RuntimeManager: ObservableObject {
             if !text.isEmpty {
                 appModel.setAssistantContent(id: assistantID, text: text)
             }
-        case .runtimeError(_, let message):
+        case .runtimeError(_, let message, _):
             appModel.status = .error
             appModel.statusDetail = message
             appModel.appendAssistantDelta(id: assistantID, text: "\n\n[Error] \(message)")

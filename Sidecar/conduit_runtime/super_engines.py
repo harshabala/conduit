@@ -362,6 +362,35 @@ class HermesRunRegistry:
             self._prune_locked()
             self._condition.notify_all()
 
+    def fail_before_launch(self, run_id: str, detail: str) -> Dict[str, Any]:
+        """Confirm that a reserved run ended before any process was created."""
+        key = run_id.strip()
+        with self._condition:
+            self._prune_locked()
+            slot = self._slots.get(key)
+            if (
+                slot is None
+                or not slot.reserved
+                or slot.process is not None
+                or slot.termination_in_progress
+            ):
+                return _cancellation_payload(
+                    key,
+                    "termination_failed",
+                    "Hermes pre-launch state could not be confirmed.",
+                )
+
+            now = self._clock()
+            slot.process_group_id = None
+            slot.reserved = False
+            slot.terminal_status = "already_exited"
+            slot.detail = detail or "Hermes never started."
+            slot.updated_at = now
+            slot.terminal_at = now
+            self._prune_locked()
+            self._condition.notify_all()
+            return _cancellation_payload(key, "already_exited", slot.detail)
+
     def _terminate(self, process: subprocess.Popen, process_group_id: int) -> str:
         return _terminate_process(
             process,
@@ -582,8 +611,17 @@ def hermes_chat(
 
     hermes = hermes_bin()
     if not hermes:
-        _HERMES_RUN_REGISTRY.abandon_reservation(key)
-        return {"ok": False, "error": "hermes_not_installed", "text": ""}
+        detail = "Hermes is not installed."
+        termination_result = _HERMES_RUN_REGISTRY.fail_before_launch(key, detail)
+        return {
+            "ok": False,
+            "code": 127,
+            "error": "hermes_not_installed",
+            "text": detail,
+            "stderr": detail,
+            "engine": "hermes",
+            "termination": termination_result,
+        }
 
     args = [hermes, "chat", "-Q", "-q", prompt]
     if model:
@@ -664,13 +702,16 @@ def hermes_chat(
                     except subprocess.TimeoutExpired:
                         err += "timeout"
                 code = 124
-    except FileNotFoundError:
-        code, err = 127, "not found"
     except OSError as exc:
-        code, err = 127, str(exc)
+        code = 127
+        err = f"Hermes failed to start: {str(exc) or 'launch failed'}"
+        if process is None:
+            error_code = "hermes_launch_failed"
+            termination_result = _HERMES_RUN_REGISTRY.fail_before_launch(key, err)
     finally:
         if process is None:
-            _HERMES_RUN_REGISTRY.abandon_reservation(key)
+            if termination_result is None:
+                _HERMES_RUN_REGISTRY.abandon_reservation(key)
         elif registry_registered:
             finished = _HERMES_RUN_REGISTRY.finish(key, process)
             if finished and termination_result and not termination_result["confirmed"]:

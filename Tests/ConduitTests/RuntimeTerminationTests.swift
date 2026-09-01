@@ -334,6 +334,39 @@ final class RuntimeTerminationTests: XCTestCase {
         }
     }
 
+    func testTypedPreLaunchAlreadyExitedReleasesOwnershipAndPreservesSetupError() throws {
+        let body = Data(
+            #"{"ok":false,"error":"hermes_not_installed","text":"Hermes is not installed.","stderr":"Hermes is not installed.","termination":{"run_id":"prelaunch-run","status":"already_exited","confirmed":true,"retryable":false,"message":"Hermes is not installed."}}"#.utf8
+        )
+        var owner = HermesCancellationOwnershipState(
+            runID: "prelaunch-run",
+            generation: 13,
+            phase: .running
+        )
+
+        XCTAssertThrowsError(
+            try HermesChatResponsePolicy.output(data: body, statusCode: 502)
+        ) { error in
+            guard let failure = error as? HermesExecutionTerminationError else {
+                return XCTFail("Expected typed pre-launch termination, got \(error)")
+            }
+            XCTAssertEqual(failure.localizedDescription, "Hermes is not installed.")
+            XCTAssertTrue(
+                owner.applyExecutionCleanupResult(
+                    runID: failure.result.runID ?? "",
+                    status: failure.result.status,
+                    confirmed: failure.result.confirmed,
+                    generation: 13,
+                    currentGeneration: 13
+                )
+            )
+        }
+
+        XCTAssertEqual(owner.phase, .confirmed)
+        XCTAssertFalse(owner.shouldRetainOwnership)
+        XCTAssertTrue(owner.permitsOwnedSidecarShutdown)
+    }
+
     func testAdvancedTransportCancellationUsesCancellationOwnershipPath() {
         XCTAssertTrue(
             SidecarTransportCancellationPolicy.isCancellation(

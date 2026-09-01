@@ -345,6 +345,57 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertTrue(popen.call_args.kwargs.get("start_new_session"))
 
+    def test_missing_hermes_returns_confirmed_prelaunch_termination(self):
+        registry = self.make_registry()
+
+        with (
+            mock.patch("super_engines.hermes_bin", return_value=None),
+            mock.patch("super_engines.subprocess.Popen") as popen,
+            mock.patch.object(super_engines, "_HERMES_RUN_REGISTRY", registry),
+        ):
+            result = hermes_chat("hello", run_id="run-hermes-missing")
+            cancelled = registry.cancel("run-hermes-missing")
+
+        self.assertEqual(result.get("error"), "hermes_not_installed")
+        self.assertIn("not installed", result.get("stderr", "").lower())
+        termination = result.get("termination") or {}
+        self.assertEqual(termination.get("run_id"), "run-hermes-missing")
+        self.assertEqual(termination.get("status"), "already_exited")
+        self.assertTrue(termination.get("confirmed"))
+        self.assertFalse(termination.get("retryable"))
+        self.assertEqual(cancelled.get("status"), "already_exited")
+        self.assertTrue(cancelled.get("confirmed"))
+        popen.assert_not_called()
+
+    def test_popen_failure_returns_confirmed_prelaunch_termination(self):
+        failures = [
+            FileNotFoundError("Hermes executable disappeared"),
+            OSError("Hermes launch permission denied"),
+        ]
+
+        for index, failure in enumerate(failures):
+            with self.subTest(failure=type(failure).__name__):
+                registry = self.make_registry()
+                run_id = f"run-popen-failure-{index}"
+                with (
+                    mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes"),
+                    mock.patch("super_engines.subprocess.Popen", side_effect=failure),
+                    mock.patch.object(super_engines, "_HERMES_RUN_REGISTRY", registry),
+                ):
+                    result = hermes_chat("hello", run_id=run_id)
+                    cancelled = registry.cancel(run_id)
+
+                self.assertEqual(result.get("error"), "hermes_launch_failed")
+                self.assertIn(str(failure), result.get("stderr", ""))
+                termination = result.get("termination") or {}
+                self.assertEqual(termination.get("run_id"), run_id)
+                self.assertEqual(termination.get("status"), "already_exited")
+                self.assertTrue(termination.get("confirmed"))
+                self.assertFalse(termination.get("retryable"))
+                self.assertIn(str(failure), termination.get("message", ""))
+                self.assertEqual(cancelled.get("status"), "already_exited")
+                self.assertTrue(cancelled.get("confirmed"))
+
     def test_timeout_survivor_is_machine_readable_and_retryable(self):
         registry = self.make_registry()
         process = _TimeoutCommunicateProcess(["timeout", "timeout", "exit"])

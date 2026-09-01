@@ -137,7 +137,8 @@ struct HermesExecutionTerminationError: LocalizedError, Sendable {
 enum HermesChatResponsePolicy {
     static func output(data: Data, statusCode: Int) throws -> String {
         let decoded = try? JSONDecoder().decode(HermesChatResultDTO.self, from: data)
-        if let termination = decoded?.termination, !termination.confirmed {
+        if let termination = decoded?.termination,
+           !termination.confirmed || !(200...299).contains(statusCode) {
             throw HermesExecutionTerminationError(result: termination)
         }
         guard (200...299).contains(statusCode) else {
@@ -332,7 +333,18 @@ actor SidecarHTTPClient {
                     continue
                 case .completed:
                     return
-                case .runtimeFailed(let code, let message):
+                case .runtimeFailed(let code, let message, let termination):
+                    if let termination {
+                        throw HermesExecutionTerminationError(
+                            result: HermesCancellationResultDTO(
+                                runID: termination.runID,
+                                status: termination.status,
+                                confirmed: termination.confirmed,
+                                retryable: termination.retryable,
+                                message: termination.message
+                            )
+                        )
+                    }
                     throw RuntimeClientError.runtime(code: code, message: message)
                 case .malformedFrame(let reason):
                     throw RuntimeClientError.streamFailed("Malformed SSE frame: \(reason)")

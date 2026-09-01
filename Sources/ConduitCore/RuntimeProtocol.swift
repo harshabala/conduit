@@ -115,10 +115,36 @@ public struct CredentialsDTO: Encodable, Sendable {
     }
 }
 
+public struct RuntimeSSETermination: Equatable, Sendable {
+    public let runID: String?
+    public let status: String
+    public let confirmed: Bool
+    public let retryable: Bool
+    public let message: String
+
+    public init(
+        runID: String?,
+        status: String,
+        confirmed: Bool,
+        retryable: Bool,
+        message: String
+    ) {
+        self.runID = runID
+        self.status = status
+        self.confirmed = confirmed
+        self.retryable = retryable
+        self.message = message
+    }
+}
+
 public enum RuntimeSSEEvent: Sendable {
     case assistantDelta(String)
     case assistantCompleted(String)
-    case runtimeError(code: String, message: String)
+    case runtimeError(
+        code: String,
+        message: String,
+        termination: RuntimeSSETermination?
+    )
     case done
     case unknown
     case malformed(String)
@@ -147,7 +173,11 @@ public enum RuntimeSSEStreamDecision: Equatable, Sendable {
     case continueReading
     case completed
     case failedBeforeDone
-    case runtimeFailed(code: String, message: String)
+    case runtimeFailed(
+        code: String,
+        message: String,
+        termination: RuntimeSSETermination?
+    )
     case malformedFrame(String)
 }
 
@@ -164,8 +194,12 @@ public struct RuntimeSSEStreamTracker: Sendable {
         case .done:
             didReceiveDone = true
             return .completed
-        case .runtimeError(let code, let message):
-            return .runtimeFailed(code: code, message: message)
+        case .runtimeError(let code, let message, let termination):
+            return .runtimeFailed(
+                code: code,
+                message: message,
+                termination: termination
+            )
         case .malformed(let reason):
             return .malformedFrame(reason)
         default:
@@ -463,7 +497,32 @@ public enum RuntimeSSEParser {
                   let message = body?["message"] as? String else {
                 return .event(.malformed("runtime.error payload is incomplete"))
             }
-            return .event(.runtimeError(code: code, message: message))
+            let terminationKeys = ["status", "confirmed", "retryable"]
+            let hasTermination = terminationKeys.contains { body?[$0] != nil }
+            let termination: RuntimeSSETermination?
+            if hasTermination {
+                guard let status = body?["status"] as? String,
+                      let confirmed = body?["confirmed"] as? Bool,
+                      let retryable = body?["retryable"] as? Bool else {
+                    return .event(.malformed("runtime.error termination payload is incomplete"))
+                }
+                termination = RuntimeSSETermination(
+                    runID: body?["run_id"] as? String,
+                    status: status,
+                    confirmed: confirmed,
+                    retryable: retryable,
+                    message: message
+                )
+            } else {
+                termination = nil
+            }
+            return .event(
+                .runtimeError(
+                    code: code,
+                    message: message,
+                    termination: termination
+                )
+            )
         case "done":
             return .event(.done)
         default:
