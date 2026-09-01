@@ -1,5 +1,6 @@
 import Foundation
 import XCTest
+import ConduitCore
 @testable import Conduit
 
 @MainActor

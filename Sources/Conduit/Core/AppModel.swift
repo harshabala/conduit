@@ -124,6 +124,7 @@ final class AppModel: ObservableObject {
     let workGraph: WorkGraphService
     let actions: ActionPipeline
     private let credentialsSaver: (AppModel) throws -> Void
+    private var engineRunStateMachine = EngineRunStateMachine()
 
     // MARK: - Published state
 
@@ -147,7 +148,8 @@ final class AppModel: ObservableObject {
     @Published var selectedTab: RailTab = .work
     @Published var messages: [ChatMessage] = []
     @Published var draft: String = ""
-    @Published var isStreaming: Bool = false
+    @Published private(set) var engineRunState: EngineRunState = .idle
+    @Published private(set) var interruptedEngineRequest: InterruptedEngineRequest?
     @Published var selectedIdentity: IdentityID = .workFast
     @Published var sessionID: String
     @Published var runtimePort: Int = 8742
@@ -210,6 +212,10 @@ final class AppModel: ObservableObject {
 
     var effectiveIdentity: IdentityID {
         useHermesEngine ? .hermes : selectedIdentity
+    }
+
+    var isStreaming: Bool {
+        engineRunState.isActive
     }
 
     var canChat: Bool {
@@ -490,6 +496,57 @@ final class AppModel: ObservableObject {
     }
 
     // MARK: - Chat
+
+    func resetEngineRunState() {
+        engineRunStateMachine = EngineRunStateMachine()
+        engineRunState = .idle
+    }
+
+    func consumeEngineEvent(_ event: EngineEvent) throws {
+        try engineRunStateMachine.consume(event)
+        engineRunState = engineRunStateMachine.state
+
+        switch event {
+        case .preparing:
+            status = .working
+            statusDetail = "Preparing…"
+        case .thinking:
+            status = .working
+            statusDetail = "Thinking…"
+        case .contentDelta, .contentCompleted:
+            status = .working
+            statusDetail = "Responding…"
+        case .approvalRequired:
+            status = .working
+            statusDetail = "Approval required"
+        case .actionProgress(let progress):
+            status = .working
+            statusDetail = progress.summary
+        case .cancelling:
+            status = .working
+            statusDetail = "Stopping agent…"
+        case .cancelled(let result):
+            status = .ready
+            statusDetail = result.message ?? "Stopped"
+        case .completed:
+            status = .ready
+            statusDetail = "Ready"
+        case .failed(let failure):
+            status = .error
+            statusDetail = failure.message
+        }
+    }
+
+    func preserveInterruptedEngineRequest(prompt: String, contextDigest: String) {
+        interruptedEngineRequest = InterruptedEngineRequest(
+            prompt: prompt,
+            contextDigest: contextDigest
+        )
+    }
+
+    func clearInterruptedEngineRequest() {
+        interruptedEngineRequest = nil
+    }
 
     @discardableResult
     func appendUserMessage(_ text: String) -> UUID {

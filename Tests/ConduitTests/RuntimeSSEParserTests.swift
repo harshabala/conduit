@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 import ConduitCore
+@testable import Conduit
 
 final class RuntimeSSEParserTests: XCTestCase {
     func testAssistantDelta() {

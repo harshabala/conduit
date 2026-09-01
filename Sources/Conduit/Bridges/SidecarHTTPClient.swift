@@ -113,6 +113,7 @@ enum RuntimeClientError: LocalizedError {
     case unauthorized
     case http(Int, String)
     case runtime(code: String, message: String)
+    case interrupted
     case streamFailed(String)
 
     var errorDescription: String? {
@@ -123,6 +124,7 @@ enum RuntimeClientError: LocalizedError {
         case .http(let code, let body): return "Runtime HTTP \(code): \(ConduitLog.redact(body))"
         case .runtime(let code, let message):
             return "Runtime error (\(code)): \(ConduitLog.redact(message))"
+        case .interrupted: return "Stream ended before an explicit terminal event"
         case .streamFailed(let msg): return ConduitLog.redact(msg)
         }
     }
@@ -377,12 +379,12 @@ actor SidecarHTTPClient {
                 case .malformedFrame(let reason):
                     throw RuntimeClientError.streamFailed("Malformed SSE frame: \(reason)")
                 case .failedBeforeDone:
-                    throw RuntimeClientError.streamFailed("Stream ended before done")
+                    throw RuntimeClientError.interrupted
                 }
             }
 
             if case .failedBeforeDone = tracker.endOfStream() {
-                throw RuntimeClientError.streamFailed("Stream ended before done")
+                throw RuntimeClientError.interrupted
             }
         } catch {
             if SidecarTransportCancellationPolicy.isCancellation(

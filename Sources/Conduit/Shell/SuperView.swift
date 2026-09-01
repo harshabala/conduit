@@ -155,7 +155,8 @@ final class SuperPanelModel: ObservableObject {
         log = "Agent running…"
         hermesGeneration &+= 1
         let generation = hermesGeneration
-        let runID = UUID().uuidString
+        let runUUID = UUID()
+        let runID = runUUID.uuidString
         let sourcePrompt = computerUsePrompt
         var prompt = sourcePrompt
         if let preamble = appModel.workContextPreamble(focus: appModel.lastFocusContext) {
@@ -173,7 +174,12 @@ final class SuperPanelModel: ObservableObject {
         runtime.registerHermesCancellationOwner(
             runID: runID,
             generation: generation,
-            cancellation: cancellation,
+            cancel: {
+                await SidecarExecutionEngine.resolveCancellation(
+                    using: cancellation,
+                    expectedRunID: runUUID
+                )
+            },
             onCancellationRequested: { [weak self] in
                 self?.requestHermesCancellation(
                     runID: runID,
@@ -205,13 +211,17 @@ final class SuperPanelModel: ObservableObject {
                     guard let self else { return }
                     await self.resolveHermesCancellation(
                         cancellation,
+                        expectedRunID: runUUID,
                         runID: runID,
                         generation: generation
                     )
                 } catch let error as HermesExecutionTerminationError {
                     guard let self, self.hermesGeneration == generation else { return }
                     self.applyHermesCancellationOutcome(
-                        .success(error.result),
+                        SidecarExecutionEngine.cancellationResult(
+                            from: error.result,
+                            expectedRunID: runUUID
+                        ),
                         runID: runID,
                         generation: generation,
                         confirmedMessage: error.localizedDescription
@@ -235,7 +245,8 @@ final class SuperPanelModel: ObservableObject {
 
     func cancelHermesRun() async {
         guard let runID = hermesRunID,
-              let cancellation = hermesCancellation else { return }
+              let cancellation = hermesCancellation,
+              let runUUID = UUID(uuidString: runID) else { return }
 
         if operation == .runningHermes, let task = hermesTask {
             requestHermesCancellation(
@@ -251,6 +262,7 @@ final class SuperPanelModel: ObservableObject {
         log = "Retrying stop…"
         await resolveHermesCancellation(
             cancellation,
+            expectedRunID: runUUID,
             runID: runID,
             generation: hermesGeneration
         )
@@ -258,20 +270,19 @@ final class SuperPanelModel: ObservableObject {
 
     private func resolveHermesCancellation(
         _ cancellation: HermesRunCancellation,
+        expectedRunID: UUID,
         runID: String,
         generation: UInt64
     ) async {
-        let outcome: Result<HermesCancellationResultDTO, Error>
-        do {
-            outcome = .success(try await cancellation.cancelAndWait())
-        } catch {
-            outcome = .failure(error)
-        }
+        let result = await SidecarExecutionEngine.resolveCancellation(
+            using: cancellation,
+            expectedRunID: expectedRunID
+        )
 
         guard hermesGeneration == generation, hermesRunID == runID else { return }
         hermesTask = nil
         applyHermesCancellationOutcome(
-            outcome,
+            result,
             runID: runID,
             generation: generation
         )
@@ -286,41 +297,30 @@ final class SuperPanelModel: ObservableObject {
     }
 
     private func applyHermesCancellationOutcome(
-        _ outcome: Result<HermesCancellationResultDTO, Error>,
+        _ result: CancellationResult,
         runID: String,
         generation: UInt64,
         confirmedMessage: String? = nil
     ) {
         guard hermesGeneration == generation, hermesRunID == runID else { return }
         hermesTask = nil
-        switch outcome {
-        case .success(let result):
-            guard runtime?.recordHermesCancellationResult(
-                result,
-                runID: runID,
-                generation: generation
-            ) == true else {
-                operation = .cancellingHermes
-                canRetryHermesCancellation = true
-                log = "Stop confirmation did not match this run. Retry stop to try again."
-                return
-            }
-            if result.confirmed {
-                log = confirmedMessage ?? result.message
-                finishHermesRun()
-            } else {
-                operation = .cancellingHermes
-                canRetryHermesCancellation = result.retryable
-                log = "\(result.message) Retry stop to try again."
-            }
-        case .failure(let error):
-            runtime?.noteHermesExecutionTerminationFailure(
-                runID: runID,
-                generation: generation
-            )
+        guard runtime?.recordHermesCancellationResult(
+            result,
+            runID: runID,
+            generation: generation
+        ) == true else {
             operation = .cancellingHermes
             canRetryHermesCancellation = true
-            log = "Couldn’t stop agent: \(error.localizedDescription). Retry stop to try again."
+            log = "Stop confirmation did not match this run. Retry stop to try again."
+            return
+        }
+        if result.isConfirmed {
+            log = confirmedMessage ?? result.message ?? "Agent stopped."
+            finishHermesRun()
+        } else {
+            operation = .cancellingHermes
+            canRetryHermesCancellation = result.retryable
+            log = "\(result.message ?? "Agent stop is not confirmed.") Retry stop to try again."
         }
     }
 
