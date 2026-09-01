@@ -217,8 +217,14 @@ final class SuperPanelModel: ObservableObject {
                     )
                 } catch {
                     guard let self, self.hermesGeneration == generation else { return }
-                    self.log = "Agent error: \(error.localizedDescription)"
-                    self.finishHermesRun()
+                    self.runtime?.noteHermesExecutionCleanupUnconfirmed(
+                        runID: runID,
+                        generation: generation
+                    )
+                    self.hermesTask = nil
+                    self.operation = .cancellingHermes
+                    self.canRetryHermesCancellation = true
+                    self.log = "Agent error: \(error.localizedDescription). Cleanup is unconfirmed; retry stop."
                 }
             } onCancel: {
                 cancellation.requestCancellation()

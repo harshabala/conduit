@@ -127,6 +127,83 @@ final class RuntimeTerminationTests: XCTestCase {
         )
     }
 
+    func testRestartThenStopRejectsObsoleteRestartTransition() {
+        var state = RuntimeLifecycleTransitionState()
+        let restartToken = state.begin(.restart)
+        let stopToken = state.begin(.stop)
+
+        XCTAssertFalse(state.accepts(token: restartToken, taskCancelled: false))
+        XCTAssertFalse(state.complete(token: restartToken))
+        XCTAssertTrue(state.accepts(token: stopToken, taskCancelled: false))
+        XCTAssertTrue(state.complete(token: stopToken))
+    }
+
+    func testRestartThenQuitRejectsObsoleteRestartTransition() {
+        var state = RuntimeLifecycleTransitionState()
+        let restartToken = state.begin(.restart)
+        let quitToken = state.begin(.quit)
+
+        XCTAssertFalse(state.accepts(token: restartToken, taskCancelled: false))
+        XCTAssertFalse(state.complete(token: restartToken))
+        XCTAssertTrue(state.accepts(token: quitToken, taskCancelled: false))
+        XCTAssertFalse(state.accepts(token: quitToken, taskCancelled: true))
+    }
+
+    func testRepeatedRestartWhileCancellationPendingThenFailsOnlyLatestMayCompleteAfterConfirmation() {
+        var transitions = RuntimeLifecycleTransitionState()
+        let firstRestart = transitions.begin(.restart)
+        let secondRestart = transitions.begin(.restart)
+        var owner = HermesCancellationOwnershipState(
+            runID: "run-pending-restart",
+            generation: 4,
+            phase: .pending
+        )
+
+        XCTAssertEqual(
+            HermesOwnedSidecarShutdownPolicy.decision(
+                for: .restart,
+                owners: [owner]
+            ),
+            .deferForRetry
+        )
+        XCTAssertFalse(transitions.accepts(token: firstRestart, taskCancelled: false))
+        XCTAssertTrue(transitions.accepts(token: secondRestart, taskCancelled: false))
+
+        XCTAssertTrue(
+            owner.applyExecutionTerminationFailure(
+                runID: "run-pending-restart",
+                generation: 4,
+                currentGeneration: 4
+            )
+        )
+        XCTAssertEqual(owner.phase, .terminationFailed)
+        XCTAssertEqual(
+            HermesOwnedSidecarShutdownPolicy.decision(
+                for: .restart,
+                owners: [owner]
+            ),
+            .deferForRetry
+        )
+
+        XCTAssertTrue(
+            owner.applyCancellationResult(
+                runID: "run-pending-restart",
+                status: "confirmed_stopped",
+                confirmed: true,
+                generation: 4,
+                currentGeneration: 4
+            )
+        )
+        XCTAssertEqual(
+            HermesOwnedSidecarShutdownPolicy.decision(
+                for: .restart,
+                owners: [owner]
+            ),
+            .proceed
+        )
+        XCTAssertTrue(transitions.complete(token: secondRestart))
+    }
+
     func testAdvancedTimeoutFailureRetainsOwnershipAndExposesRetry() {
         var state = HermesCancellationOwnershipState(
             runID: "advanced-run",
@@ -144,6 +221,47 @@ final class RuntimeTerminationTests: XCTestCase {
         XCTAssertEqual(state.phase, .terminationFailed)
         XCTAssertTrue(state.shouldRetainOwnership)
         XCTAssertTrue(state.canRetry)
+        XCTAssertFalse(state.permitsOwnedSidecarShutdown)
+    }
+
+    func testGenericTransportFailureWithoutCleanupConfirmationRetainsOwnership() {
+        var state = HermesCancellationOwnershipState(
+            runID: "transport-run",
+            generation: 11,
+            phase: .running
+        )
+
+        XCTAssertTrue(
+            state.applyExecutionCleanupResult(
+                runID: "transport-run",
+                status: nil,
+                confirmed: nil,
+                generation: 11,
+                currentGeneration: 11
+            )
+        )
+        XCTAssertEqual(state.phase, .terminationFailed)
+        XCTAssertTrue(state.shouldRetainOwnership)
+        XCTAssertTrue(state.canRetry)
+    }
+
+    func testGenericExecutionFailureWithUnconfirmedCleanupRetainsOwnership() {
+        var state = HermesCancellationOwnershipState(
+            runID: "execution-run",
+            generation: 12,
+            phase: .running
+        )
+
+        XCTAssertTrue(
+            state.applyExecutionCleanupResult(
+                runID: "execution-run",
+                status: "termination_failed",
+                confirmed: false,
+                generation: 12,
+                currentGeneration: 12
+            )
+        )
+        XCTAssertEqual(state.phase, .terminationFailed)
         XCTAssertFalse(state.permitsOwnedSidecarShutdown)
     }
 

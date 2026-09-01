@@ -264,12 +264,35 @@ public struct HermesCancellationOwnershipState: Equatable, Sendable {
         generation: UInt64,
         currentGeneration: UInt64
     ) -> Bool {
+        applyExecutionCleanupResult(
+            runID: runID,
+            status: "termination_failed",
+            confirmed: false,
+            generation: generation,
+            currentGeneration: currentGeneration
+        )
+    }
+
+    @discardableResult
+    public mutating func applyExecutionCleanupResult(
+        runID: String,
+        status: String?,
+        confirmed: Bool?,
+        generation: UInt64,
+        currentGeneration: UInt64
+    ) -> Bool {
         guard accepts(
             runID: runID,
             generation: generation,
             currentGeneration: currentGeneration
         ) else { return false }
-        phase = .terminationFailed
+        if confirmed == true {
+            phase = .confirmed
+        } else if status == "pending" {
+            phase = .pending
+        } else {
+            phase = .terminationFailed
+        }
         return true
     }
 

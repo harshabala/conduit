@@ -10,6 +10,37 @@ enum RuntimeProcessTermination {
     }
 }
 
+enum RuntimeLifecycleTransitionIntent: Equatable, Sendable {
+    case restart
+    case stop
+    case quit
+}
+
+struct RuntimeLifecycleTransitionState: Equatable, Sendable {
+    private var generation: UInt64 = 0
+    private var activeToken: UInt64?
+    private var activeIntent: RuntimeLifecycleTransitionIntent?
+
+    mutating func begin(_ intent: RuntimeLifecycleTransitionIntent) -> UInt64 {
+        generation &+= 1
+        activeToken = generation
+        activeIntent = intent
+        return generation
+    }
+
+    func accepts(token: UInt64, taskCancelled: Bool) -> Bool {
+        !taskCancelled && activeToken == token && activeIntent != nil
+    }
+
+    @discardableResult
+    mutating func complete(token: UInt64) -> Bool {
+        guard activeToken == token, activeIntent != nil else { return false }
+        activeToken = nil
+        activeIntent = nil
+        return true
+    }
+}
+
 @MainActor
 final class RuntimeManager: ObservableObject {
     private struct PendingPrompt {
@@ -40,7 +71,8 @@ final class RuntimeManager: ObservableObject {
     private var activeHermesRunID: String?
     private var activeHermesCancellation: HermesRunCancellation?
     private var hermesCancellationOwners: [String: HermesCancellationOwner] = [:]
-    private var lifecycleTransitionTask: Task<Void, Never>?
+    private var lifecycleTransitionState = RuntimeLifecycleTransitionState()
+    private var lifecycleTransitionTask: Task<Bool, Never>?
     private var streamAttempt: UInt64 = 0
     private var authToken: String = ""
     /// Expected process identity from spawn; health must echo matching nonce.
@@ -65,6 +97,7 @@ final class RuntimeManager: ObservableObject {
 
     func startIfNeeded() {
         guard let appModel else { return }
+        guard lifecycleTransitionTask == nil else { return }
         guard RuntimeLifecyclePolicy.shouldStart(
             startupInFlight: startupTask != nil,
             processRunning: process?.isRunning == true,
@@ -74,23 +107,13 @@ final class RuntimeManager: ObservableObject {
     }
 
     func stop() {
-        lifecycleTransitionTask?.cancel()
-        lifecycleTransitionTask = Task { [weak self] in
-            guard let self else { return }
-            _ = await self.stopAndWait()
-            self.lifecycleTransitionTask = nil
-        }
+        _ = beginLifecycleTransition(.stop)
     }
 
     @discardableResult
     func stopAndWait() async -> Bool {
-        guard await confirmHermesOwnersStopped(for: .quit) else {
-            return false
-        }
-        let cancelledStream = transitionToStopped()
-        await cancelledStream?.value
-        await awaitPriorTermination()
-        return true
+        let transition = beginLifecycleTransition(.quit)
+        return await transition.value
     }
 
     @discardableResult
@@ -104,17 +127,71 @@ final class RuntimeManager: ObservableObject {
 
     func restart() {
         guard appModel != nil else { return }
+        _ = beginLifecycleTransition(.restart)
+    }
+
+    private func beginLifecycleTransition(
+        _ intent: RuntimeLifecycleTransitionIntent
+    ) -> Task<Bool, Never> {
         lifecycleTransitionTask?.cancel()
-        lifecycleTransitionTask = Task { [weak self] in
-            guard let self else { return }
-            guard await self.confirmHermesOwnersStopped(for: .restart) else {
-                self.lifecycleTransitionTask = nil
-                return
+        let token = lifecycleTransitionState.begin(intent)
+        let transition = Task { [weak self] in
+            guard let self else { return false }
+            return await self.performLifecycleTransition(intent, token: token)
+        }
+        lifecycleTransitionTask = transition
+        return transition
+    }
+
+    private func performLifecycleTransition(
+        _ intent: RuntimeLifecycleTransitionIntent,
+        token: UInt64
+    ) async -> Bool {
+        guard acceptsLifecycleTransition(token) else { return false }
+        let ownersIntent: HermesOwnedSidecarLifecycleIntent =
+            intent == .restart ? .restart : .quit
+        let ownersStopped = await confirmHermesOwnersStopped(
+            for: ownersIntent,
+            transitionToken: token
+        )
+        guard acceptsLifecycleTransition(token) else { return false }
+        guard ownersStopped else {
+            completeLifecycleTransition(token)
+            return false
+        }
+
+        switch intent {
+        case .restart:
+            guard appModel != nil else {
+                completeLifecycleTransition(token)
+                return false
             }
             _ = self.invalidateLifecycle()
+            guard acceptsLifecycleTransition(token) else { return false }
             self.beginStartup()
-            self.lifecycleTransitionTask = nil
+        case .stop, .quit:
+            let cancelledStream = transitionToStopped()
+            await cancelledStream?.value
+            guard acceptsLifecycleTransition(token) else { return false }
+            await awaitPriorTermination()
+            guard acceptsLifecycleTransition(token) else { return false }
         }
+
+        completeLifecycleTransition(token)
+        return true
+    }
+
+    private func acceptsLifecycleTransition(_ token: UInt64) -> Bool {
+        lifecycleTransitionState.accepts(
+            token: token,
+            taskCancelled: Task.isCancelled
+        )
+    }
+
+    private func completeLifecycleTransition(_ token: UInt64) {
+        guard acceptsLifecycleTransition(token),
+              lifecycleTransitionState.complete(token: token) else { return }
+        lifecycleTransitionTask = nil
     }
 
     func registerHermesCancellationOwner(
@@ -146,9 +223,37 @@ final class RuntimeManager: ObservableObject {
         runID: String,
         generation: UInt64
     ) {
-        guard var owner = hermesCancellationOwners[runID] else { return }
-        guard owner.state.applyExecutionTerminationFailure(
+        noteHermesExecutionCleanupResult(
             runID: runID,
+            status: "termination_failed",
+            confirmed: false,
+            generation: generation
+        )
+    }
+
+    func noteHermesExecutionCleanupUnconfirmed(
+        runID: String,
+        generation: UInt64
+    ) {
+        noteHermesExecutionCleanupResult(
+            runID: runID,
+            status: nil,
+            confirmed: nil,
+            generation: generation
+        )
+    }
+
+    private func noteHermesExecutionCleanupResult(
+        runID: String,
+        status: String?,
+        confirmed: Bool?,
+        generation: UInt64
+    ) {
+        guard var owner = hermesCancellationOwners[runID] else { return }
+        guard owner.state.applyExecutionCleanupResult(
+            runID: runID,
+            status: status,
+            confirmed: confirmed,
             generation: generation,
             currentGeneration: owner.state.generation
         ) else { return }
@@ -174,8 +279,10 @@ final class RuntimeManager: ObservableObject {
     }
 
     private func confirmHermesOwnersStopped(
-        for intent: HermesOwnedSidecarLifecycleIntent
+        for intent: HermesOwnedSidecarLifecycleIntent,
+        transitionToken: UInt64
     ) async -> Bool {
+        guard acceptsLifecycleTransition(transitionToken) else { return false }
         let runIDs = Array(hermesCancellationOwners.keys)
         guard !runIDs.isEmpty else { return true }
 
@@ -211,6 +318,7 @@ final class RuntimeManager: ObservableObject {
             }
             return values
         }
+        guard acceptsLifecycleTransition(transitionToken) else { return false }
 
         var allConfirmed = true
         for (runID, generation, outcome) in outcomes {
@@ -645,10 +753,26 @@ final class RuntimeManager: ObservableObject {
                     guard self.isCurrent(streamGeneration),
                           self.activePrompt?.streamAttempt == streamAttempt,
                           let appModel = self.appModel else { return }
-                    self.preservePromptForRetry(on: appModel)
                     self.streamTask = nil
-                    self.clearHermesCancellation(runID: hermesRunID)
-                    self.finishStream(on: appModel, status: .error, detail: error.localizedDescription)
+                    if let hermesRunID {
+                        self.noteHermesExecutionCleanupUnconfirmed(
+                            runID: hermesRunID,
+                            generation: streamAttempt
+                        )
+                        let message = "Agent error: \(error.localizedDescription). Cleanup is unconfirmed; press Stop to retry."
+                        appModel.isStreaming = true
+                        appModel.status = .working
+                        appModel.statusDetail = message
+                        appModel.actionFeedback = message
+                    } else {
+                        self.preservePromptForRetry(on: appModel)
+                        self.clearHermesCancellation(runID: hermesRunID)
+                        self.finishStream(
+                            on: appModel,
+                            status: .error,
+                            detail: error.localizedDescription
+                        )
+                    }
                     if let idx = appModel.messages.firstIndex(where: { $0.id == assistantID }),
                        appModel.messages[idx].content.isEmpty {
                         appModel.messages[idx].content = "Error: \(error.localizedDescription)"

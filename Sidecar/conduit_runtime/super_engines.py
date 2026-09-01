@@ -601,6 +601,7 @@ def hermes_chat(
     err = ""
     error_code: Optional[str] = None
     termination_result: Optional[Dict[str, Any]] = None
+    registry_registered = False
     try:
         process = subprocess.Popen(
             args,
@@ -611,6 +612,12 @@ def hermes_chat(
             start_new_session=True,
         )
         registration = _HERMES_RUN_REGISTRY.register(key, process, process.pid)
+        registry_registered = registration in {
+            "registered",
+            "termination_failed",
+            "confirmed_stopped",
+            "already_exited",
+        }
 
         if registration == "termination_failed":
             code = 124
@@ -627,7 +634,13 @@ def hermes_chat(
             "unreserved_run_id",
             "invalid_process_group",
         }:
-            _terminate_process(process, process_group_id=process.pid)
+            direct_cleanup = _terminate_process(
+                process,
+                process_group_id=process.pid,
+            )
+            if direct_cleanup == "termination_failed":
+                termination_result = _cancellation_payload(key, direct_cleanup)
+            _HERMES_RUN_REGISTRY.abandon_reservation(key)
             code = 125
             error_code = registration
             err = registration
@@ -658,8 +671,22 @@ def hermes_chat(
     finally:
         if process is None:
             _HERMES_RUN_REGISTRY.abandon_reservation(key)
-        elif process.poll() is not None:
-            _HERMES_RUN_REGISTRY.finish(key, process)
+        elif registry_registered:
+            finished = _HERMES_RUN_REGISTRY.finish(key, process)
+            if finished and termination_result and not termination_result["confirmed"]:
+                termination_result = _cancellation_payload(key, "already_exited")
+            elif not finished and termination_result is None:
+                termination_result = _HERMES_RUN_REGISTRY.cancel(key)
+        else:
+            _HERMES_RUN_REGISTRY.abandon_reservation(key)
+
+        if termination_result and not termination_result["confirmed"]:
+            error_code = "termination_failed"
+            if code == 0:
+                code = 125
+            cleanup_message = str(termination_result.get("message") or "").strip()
+            if cleanup_message and cleanup_message not in err:
+                err = f"{err} {cleanup_message}".strip()
 
     # Quiet mode prints response + session_id lines
     lines = [ln for ln in (out or "").splitlines() if ln.strip()]

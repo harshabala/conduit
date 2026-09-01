@@ -95,6 +95,17 @@ class _TimeoutCommunicateProcess(_ScriptedProcess):
         return ("", "")
 
 
+class _CommunicateOSErrorProcess(_ScriptedProcess):
+    def communicate(self, timeout):
+        raise OSError("Hermes output pipe failed")
+
+
+class _ParentExitedWithLiveGroupProcess(_ScriptedProcess):
+    def communicate(self, timeout):
+        self.returncode = 1
+        return ("", "Hermes parent exited while its descendant remained")
+
+
 @contextmanager
 def fake_process_groups(*processes):
     by_pid = {process.pid: process for process in processes}
@@ -353,6 +364,47 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(termination.get("confirmed"))
         self.assertTrue(termination.get("retryable"))
         self.assertEqual(retried["status"], "confirmed_stopped")
+
+    def test_communicate_oserror_routes_survivor_through_registry(self):
+        registry = self.make_registry()
+        process = _CommunicateOSErrorProcess(["timeout", "timeout", "exit"])
+
+        with (
+            mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes"),
+            mock.patch("super_engines.subprocess.Popen", return_value=process),
+            mock.patch.object(super_engines, "_HERMES_RUN_REGISTRY", registry),
+            fake_process_groups(process),
+        ):
+            result = hermes_chat("hello", run_id="run-pipe-error")
+            retried = registry.cancel("run-pipe-error")
+
+        self.assertEqual(result.get("error"), "termination_failed")
+        termination = result.get("termination") or {}
+        self.assertEqual(termination.get("status"), "termination_failed")
+        self.assertFalse(termination.get("confirmed"))
+        self.assertTrue(termination.get("retryable"))
+        self.assertEqual(retried["status"], "confirmed_stopped")
+
+    def test_parent_exit_with_live_descendant_retains_registry_ownership(self):
+        registry = self.make_registry()
+        process = _ParentExitedWithLiveGroupProcess([])
+
+        with (
+            mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes"),
+            mock.patch("super_engines.subprocess.Popen", return_value=process),
+            mock.patch.object(super_engines, "_HERMES_RUN_REGISTRY", registry),
+            fake_process_groups(process),
+        ):
+            result = hermes_chat("hello", run_id="run-live-descendant")
+            self.assertFalse(registry.reserve("run-live-descendant"))
+            process.group_alive = False
+            retried = registry.cancel("run-live-descendant")
+
+        self.assertEqual(result.get("error"), "termination_failed")
+        termination = result.get("termination") or {}
+        self.assertEqual(termination.get("status"), "termination_failed")
+        self.assertFalse(termination.get("confirmed"))
+        self.assertEqual(retried["status"], "already_exited")
 
     @unittest.skipUnless(os.name == "posix", "Hermes sidecar is POSIX-only")
     def test_cancellation_removes_real_descendant_process_group(self):
