@@ -740,7 +740,8 @@ final class RuntimeManager: ObservableObject {
                         runID: hermesRunID ?? "",
                         streamGeneration: streamGeneration,
                         streamAttempt: streamAttempt,
-                        confirmedStatus: .error
+                        confirmedStatus: .error,
+                        confirmedDetail: error.localizedDescription
                     )
                 } catch let RuntimeClientError.runtime(code, message)
                     where code == "termination_failed" {
@@ -818,7 +819,8 @@ final class RuntimeManager: ObservableObject {
         runID: String,
         streamGeneration: UInt64,
         streamAttempt: UInt64,
-        confirmedStatus: AppStatus = .ready
+        confirmedStatus: AppStatus = .ready,
+        confirmedDetail: String? = nil
     ) {
         guard lifecycleGeneration == streamGeneration,
               activePrompt?.streamAttempt == streamAttempt,
@@ -845,10 +847,11 @@ final class RuntimeManager: ObservableObject {
             }
             hermesCancellationOwners[runID] = owner
             if result.confirmed {
+                let detail = confirmedDetail ?? result.message
                 preservePromptForRetry(on: appModel)
                 clearHermesCancellation(runID: runID)
-                finishStream(on: appModel, status: confirmedStatus, detail: result.message)
-                appModel.actionFeedback = result.message
+                finishStream(on: appModel, status: confirmedStatus, detail: detail)
+                appModel.actionFeedback = detail
             } else {
                 let message = "\(result.message) Press Stop again to retry."
                 appModel.isStreaming = true

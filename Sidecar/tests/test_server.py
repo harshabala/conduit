@@ -343,7 +343,38 @@ class ServerTests(unittest.TestCase):
             result = hermes_chat("hello", run_id="run-session")
 
         self.assertTrue(result["ok"])
+        self.assertNotIn("termination", result)
         self.assertTrue(popen.call_args.kwargs.get("start_new_session"))
+
+    def test_nonzero_exit_reports_confirmed_cleanup_and_preserves_stderr(self):
+        registry = self.make_registry()
+        process = _ScriptedProcess([])
+        process.returncode = 1
+        process.group_alive = False
+        execution_error = "Hermes rejected the request configuration."
+        process.communicate = mock.Mock(return_value=("", execution_error))
+
+        with (
+            mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes"),
+            mock.patch("super_engines.subprocess.Popen", return_value=process),
+            mock.patch.object(super_engines, "_HERMES_RUN_REGISTRY", registry),
+            fake_process_groups(process),
+        ):
+            result = hermes_chat("hello", run_id="run-nonzero")
+            cancelled = registry.cancel("run-nonzero")
+
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["code"], 1)
+        self.assertEqual(result.get("error"), "hermes_failed")
+        self.assertEqual(result["stderr"], execution_error)
+        termination = result.get("termination") or {}
+        self.assertEqual(termination.get("run_id"), "run-nonzero")
+        self.assertEqual(termination.get("status"), "already_exited")
+        self.assertTrue(termination.get("confirmed"))
+        self.assertFalse(termination.get("retryable"))
+        self.assertEqual(termination.get("message"), execution_error)
+        self.assertEqual(cancelled.get("status"), "already_exited")
+        self.assertTrue(cancelled.get("confirmed"))
 
     def test_missing_hermes_returns_confirmed_prelaunch_termination(self):
         registry = self.make_registry()

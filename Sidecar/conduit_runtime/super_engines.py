@@ -715,7 +715,20 @@ def hermes_chat(
         elif registry_registered:
             finished = _HERMES_RUN_REGISTRY.finish(key, process)
             if finished and termination_result and not termination_result["confirmed"]:
-                termination_result = _cancellation_payload(key, "already_exited")
+                cleanup_detail = (err or out or "").strip()[:500]
+                termination_result = _cancellation_payload(
+                    key,
+                    "already_exited",
+                    cleanup_detail,
+                )
+            elif finished and termination_result is None and code != 0:
+                execution_error = (err or out or "").strip()[:500]
+                termination_result = _cancellation_payload(
+                    key,
+                    "already_exited",
+                    execution_error or f"Hermes exited with code {code}.",
+                )
+                error_code = error_code or "hermes_failed"
             elif not finished and termination_result is None:
                 termination_result = _HERMES_RUN_REGISTRY.cancel(key)
         else:

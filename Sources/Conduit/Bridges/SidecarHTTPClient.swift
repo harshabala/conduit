@@ -41,6 +41,7 @@ struct HermesCancellationResultDTO: Decodable, Equatable, Sendable {
 private struct HermesChatResultDTO: Decodable {
     let ok: Bool?
     let text: String?
+    let stderr: String?
     let error: String?
     let termination: HermesCancellationResultDTO?
 }
@@ -128,9 +129,23 @@ enum RuntimeClientError: LocalizedError {
 
 struct HermesExecutionTerminationError: LocalizedError, Sendable {
     let result: HermesCancellationResultDTO
+    let executionMessage: String
+
+    init(
+        result: HermesCancellationResultDTO,
+        executionMessage: String? = nil
+    ) {
+        self.result = result
+        let message = executionMessage?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let message, !message.isEmpty {
+            self.executionMessage = message
+        } else {
+            self.executionMessage = result.message
+        }
+    }
 
     var errorDescription: String? {
-        result.message
+        executionMessage
     }
 }
 
@@ -139,7 +154,13 @@ enum HermesChatResponsePolicy {
         let decoded = try? JSONDecoder().decode(HermesChatResultDTO.self, from: data)
         if let termination = decoded?.termination,
            !termination.confirmed || !(200...299).contains(statusCode) {
-            throw HermesExecutionTerminationError(result: termination)
+            let executionMessage = [decoded?.stderr, decoded?.text, decoded?.error]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .first { !$0.isEmpty }
+            throw HermesExecutionTerminationError(
+                result: termination,
+                executionMessage: executionMessage
+            )
         }
         guard (200...299).contains(statusCode) else {
             let message = String(data: data, encoding: .utf8) ?? "HTTP \(statusCode)"
@@ -342,7 +363,8 @@ actor SidecarHTTPClient {
                                 confirmed: termination.confirmed,
                                 retryable: termination.retryable,
                                 message: termination.message
-                            )
+                            ),
+                            executionMessage: message
                         )
                     }
                     throw RuntimeClientError.runtime(code: code, message: message)

@@ -367,6 +367,40 @@ final class RuntimeTerminationTests: XCTestCase {
         XCTAssertTrue(owner.permitsOwnedSidecarShutdown)
     }
 
+    func testFailedExecutionWithConfirmedCleanupReleasesOwnershipAndPreservesExecutionError() throws {
+        let executionError = "Hermes rejected the request configuration."
+        let body = Data(
+            #"{"ok":false,"code":1,"error":"hermes_failed","text":"","stderr":"Hermes rejected the request configuration.","termination":{"run_id":"failed-run","status":"already_exited","confirmed":true,"retryable":false,"message":"Hermes had already exited."}}"#.utf8
+        )
+        var owner = HermesCancellationOwnershipState(
+            runID: "failed-run",
+            generation: 14,
+            phase: .running
+        )
+
+        XCTAssertThrowsError(
+            try HermesChatResponsePolicy.output(data: body, statusCode: 502)
+        ) { error in
+            guard let failure = error as? HermesExecutionTerminationError else {
+                return XCTFail("Expected typed failed-execution cleanup, got \(error)")
+            }
+            XCTAssertEqual(failure.localizedDescription, executionError)
+            XCTAssertTrue(
+                owner.applyExecutionCleanupResult(
+                    runID: failure.result.runID ?? "",
+                    status: failure.result.status,
+                    confirmed: failure.result.confirmed,
+                    generation: 14,
+                    currentGeneration: 14
+                )
+            )
+        }
+
+        XCTAssertEqual(owner.phase, .confirmed)
+        XCTAssertFalse(owner.shouldRetainOwnership)
+        XCTAssertTrue(owner.permitsOwnedSidecarShutdown)
+    }
+
     func testAdvancedTransportCancellationUsesCancellationOwnershipPath() {
         XCTAssertTrue(
             SidecarTransportCancellationPolicy.isCancellation(

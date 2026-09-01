@@ -61,6 +61,24 @@ final class RuntimeSSEParserTests: XCTestCase {
         )
     }
 
+    func testFailedExecutionCarriesConfirmedCleanupAndExecutionError() {
+        let executionError = "Hermes rejected the request configuration."
+        let line = #"data: {"type":"runtime.error","payload":{"code":"hermes_failed","message":"Hermes rejected the request configuration.","run_id":"run-nonzero","status":"already_exited","confirmed":true,"retryable":false}}"#
+        let event = RuntimeSSEParser.parse(dataLine: line)
+
+        guard case .runtimeError(let code, let message, let termination) = event,
+              let termination else {
+            return XCTFail("expected typed failed-execution cleanup")
+        }
+        XCTAssertEqual(code, "hermes_failed")
+        XCTAssertEqual(message, executionError)
+        XCTAssertEqual(termination.runID, "run-nonzero")
+        XCTAssertEqual(termination.status, "already_exited")
+        XCTAssertTrue(termination.confirmed)
+        XCTAssertFalse(termination.retryable)
+        XCTAssertEqual(termination.message, executionError)
+    }
+
     func testMalformedDataFrameIsTerminal() {
         let result = RuntimeSSEParser.parse(line: "data: {not-json}")
         guard case .event(let event) = result else {

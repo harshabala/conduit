@@ -213,7 +213,8 @@ final class SuperPanelModel: ObservableObject {
                     self.applyHermesCancellationOutcome(
                         .success(error.result),
                         runID: runID,
-                        generation: generation
+                        generation: generation,
+                        confirmedMessage: error.localizedDescription
                     )
                 } catch {
                     guard let self, self.hermesGeneration == generation else { return }
@@ -287,7 +288,8 @@ final class SuperPanelModel: ObservableObject {
     private func applyHermesCancellationOutcome(
         _ outcome: Result<HermesCancellationResultDTO, Error>,
         runID: String,
-        generation: UInt64
+        generation: UInt64,
+        confirmedMessage: String? = nil
     ) {
         guard hermesGeneration == generation, hermesRunID == runID else { return }
         hermesTask = nil
@@ -304,7 +306,7 @@ final class SuperPanelModel: ObservableObject {
                 return
             }
             if result.confirmed {
-                log = result.message
+                log = confirmedMessage ?? result.message
                 finishHermesRun()
             } else {
                 operation = .cancellingHermes
