@@ -61,14 +61,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateLater
         case .running:
             terminationState = .stopping
-            prepareForTermination()
             terminationTask = Task { [weak self] in
                 guard let self else {
-                    sender.reply(toApplicationShouldTerminate: true)
+                    sender.reply(toApplicationShouldTerminate: false)
                     return
                 }
-                await self.runtime.stopAndWait()
+                let stopped = await self.runtime.stopAndWait()
                 self.terminationTask = nil
+                guard stopped else {
+                    self.terminationState = .running
+                    self.appModel.actionFeedback =
+                        "Hermes is still stopping. Retry Stop, then quit again."
+                    self.rail?.show()
+                    sender.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+                self.prepareForTermination()
                 self.terminationState = .ready
                 sender.reply(toApplicationShouldTerminate: true)
             }

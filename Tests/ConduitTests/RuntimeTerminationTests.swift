@@ -98,6 +98,144 @@ final class RuntimeTerminationTests: XCTestCase {
             XCTFail("Unexpected error: \(error)")
         }
     }
+
+    func testRestartAndQuitDeferWhileCancellationIsPendingOrFailed() {
+        let pending = HermesCancellationOwnershipState(
+            runID: "run-pending",
+            generation: 1,
+            phase: .pending
+        )
+        let failed = HermesCancellationOwnershipState(
+            runID: "run-failed",
+            generation: 2,
+            phase: .terminationFailed
+        )
+
+        XCTAssertEqual(
+            HermesOwnedSidecarShutdownPolicy.decision(
+                for: .restart,
+                owners: [pending]
+            ),
+            .deferForRetry
+        )
+        XCTAssertEqual(
+            HermesOwnedSidecarShutdownPolicy.decision(
+                for: .quit,
+                owners: [failed]
+            ),
+            .deferForRetry
+        )
+    }
+
+    func testAdvancedTimeoutFailureRetainsOwnershipAndExposesRetry() {
+        var state = HermesCancellationOwnershipState(
+            runID: "advanced-run",
+            generation: 7,
+            phase: .running
+        )
+
+        let accepted = state.applyExecutionTerminationFailure(
+            runID: "advanced-run",
+            generation: 7,
+            currentGeneration: 7
+        )
+
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(state.phase, .terminationFailed)
+        XCTAssertTrue(state.shouldRetainOwnership)
+        XCTAssertTrue(state.canRetry)
+        XCTAssertFalse(state.permitsOwnedSidecarShutdown)
+    }
+
+    func testCancellationStateRejectsStaleGenerationOutcome() {
+        var state = HermesCancellationOwnershipState(
+            runID: "run-current",
+            generation: 9,
+            phase: .cancelling
+        )
+
+        let accepted = state.applyCancellationResult(
+            runID: "run-current",
+            status: "confirmed_stopped",
+            confirmed: true,
+            generation: 8,
+            currentGeneration: 9
+        )
+
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(state.phase, .cancelling)
+        XCTAssertTrue(state.shouldRetainOwnership)
+    }
+
+    func testRetryAndLaterConfirmationReleaseShutdownGate() {
+        var state = HermesCancellationOwnershipState(
+            runID: "run-retry",
+            generation: 3,
+            phase: .terminationFailed
+        )
+
+        XCTAssertTrue(state.requestRetry())
+        XCTAssertEqual(state.phase, .cancelling)
+        XCTAssertTrue(
+            state.applyCancellationResult(
+                runID: "run-retry",
+                status: "confirmed_stopped",
+                confirmed: true,
+                generation: 3,
+                currentGeneration: 3
+            )
+        )
+
+        XCTAssertEqual(state.phase, .confirmed)
+        XCTAssertFalse(state.shouldRetainOwnership)
+        XCTAssertTrue(state.permitsOwnedSidecarShutdown)
+        XCTAssertEqual(
+            HermesOwnedSidecarShutdownPolicy.decision(
+                for: .quit,
+                owners: [state]
+            ),
+            .proceed
+        )
+    }
+
+    func testAdvancedTimeoutResponseThrowsTypedTerminationFailure() throws {
+        let body = Data(
+            #"{"ok":false,"error":"termination_failed","text":"","termination":{"run_id":"advanced-run","status":"termination_failed","confirmed":false,"retryable":true,"message":"Hermes survived cleanup."}}"#.utf8
+        )
+
+        XCTAssertThrowsError(
+            try HermesChatResponsePolicy.output(data: body, statusCode: 502)
+        ) { error in
+            guard let failure = error as? HermesExecutionTerminationError else {
+                return XCTFail("Expected typed Hermes termination failure, got \(error)")
+            }
+            XCTAssertEqual(failure.result.runID, "advanced-run")
+            XCTAssertEqual(failure.result.status, "termination_failed")
+            XCTAssertFalse(failure.result.confirmed)
+            XCTAssertTrue(failure.result.retryable)
+        }
+    }
+
+    func testAdvancedTransportCancellationUsesCancellationOwnershipPath() {
+        XCTAssertTrue(
+            SidecarTransportCancellationPolicy.isCancellation(
+                taskCancelled: true,
+                error: URLError(.cancelled)
+            )
+        )
+        XCTAssertTrue(
+            SidecarTransportCancellationPolicy.isCancellation(
+                taskCancelled: false,
+                error: URLError(.cancelled)
+            )
+        )
+        XCTAssertFalse(
+            SidecarTransportCancellationPolicy.isCancellation(
+                taskCancelled: false,
+                error: URLError(.timedOut)
+            )
+        )
+    }
 }
 
 private func cancellationResult(

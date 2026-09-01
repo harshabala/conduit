@@ -19,6 +19,13 @@ final class RuntimeManager: ObservableObject {
         let streamAttempt: UInt64
     }
 
+    private struct HermesCancellationOwner {
+        var state: HermesCancellationOwnershipState
+        let cancellation: HermesRunCancellation
+        let onCancellationRequested: () -> Void
+        let onOutcome: (Result<HermesCancellationResultDTO, Error>) -> Void
+    }
+
     private weak var appModel: AppModel?
     private var client: SidecarHTTPClient
     private var process: Process?
@@ -32,6 +39,8 @@ final class RuntimeManager: ObservableObject {
     private var retryPrompt: PendingPrompt?
     private var activeHermesRunID: String?
     private var activeHermesCancellation: HermesRunCancellation?
+    private var hermesCancellationOwners: [String: HermesCancellationOwner] = [:]
+    private var lifecycleTransitionTask: Task<Void, Never>?
     private var streamAttempt: UInt64 = 0
     private var authToken: String = ""
     /// Expected process identity from spawn; health must echo matching nonce.
@@ -65,13 +74,23 @@ final class RuntimeManager: ObservableObject {
     }
 
     func stop() {
-        _ = transitionToStopped()
+        lifecycleTransitionTask?.cancel()
+        lifecycleTransitionTask = Task { [weak self] in
+            guard let self else { return }
+            _ = await self.stopAndWait()
+            self.lifecycleTransitionTask = nil
+        }
     }
 
-    func stopAndWait() async {
+    @discardableResult
+    func stopAndWait() async -> Bool {
+        guard await confirmHermesOwnersStopped(for: .quit) else {
+            return false
+        }
         let cancelledStream = transitionToStopped()
         await cancelledStream?.value
         await awaitPriorTermination()
+        return true
     }
 
     @discardableResult
@@ -85,8 +104,169 @@ final class RuntimeManager: ObservableObject {
 
     func restart() {
         guard appModel != nil else { return }
-        _ = invalidateLifecycle()
-        beginStartup()
+        lifecycleTransitionTask?.cancel()
+        lifecycleTransitionTask = Task { [weak self] in
+            guard let self else { return }
+            guard await self.confirmHermesOwnersStopped(for: .restart) else {
+                self.lifecycleTransitionTask = nil
+                return
+            }
+            _ = self.invalidateLifecycle()
+            self.beginStartup()
+            self.lifecycleTransitionTask = nil
+        }
+    }
+
+    func registerHermesCancellationOwner(
+        runID: String,
+        generation: UInt64,
+        cancellation: HermesRunCancellation,
+        onCancellationRequested: @escaping () -> Void,
+        onOutcome: @escaping (Result<HermesCancellationResultDTO, Error>) -> Void
+    ) {
+        guard !runID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        hermesCancellationOwners[runID] = HermesCancellationOwner(
+            state: HermesCancellationOwnershipState(
+                runID: runID,
+                generation: generation,
+                phase: .running
+            ),
+            cancellation: cancellation,
+            onCancellationRequested: onCancellationRequested,
+            onOutcome: onOutcome
+        )
+    }
+
+    func unregisterHermesCancellationOwner(runID: String, generation: UInt64) {
+        guard hermesCancellationOwners[runID]?.state.generation == generation else { return }
+        hermesCancellationOwners.removeValue(forKey: runID)
+    }
+
+    func noteHermesExecutionTerminationFailure(
+        runID: String,
+        generation: UInt64
+    ) {
+        guard var owner = hermesCancellationOwners[runID] else { return }
+        guard owner.state.applyExecutionTerminationFailure(
+            runID: runID,
+            generation: generation,
+            currentGeneration: owner.state.generation
+        ) else { return }
+        hermesCancellationOwners[runID] = owner
+    }
+
+    @discardableResult
+    func recordHermesCancellationResult(
+        _ result: HermesCancellationResultDTO,
+        runID: String,
+        generation: UInt64
+    ) -> Bool {
+        guard var owner = hermesCancellationOwners[runID] else { return false }
+        guard owner.state.applyCancellationResult(
+            runID: result.runID,
+            status: result.status,
+            confirmed: result.confirmed,
+            generation: generation,
+            currentGeneration: owner.state.generation
+        ) else { return false }
+        hermesCancellationOwners[runID] = owner
+        return true
+    }
+
+    private func confirmHermesOwnersStopped(
+        for intent: HermesOwnedSidecarLifecycleIntent
+    ) async -> Bool {
+        let runIDs = Array(hermesCancellationOwners.keys)
+        guard !runIDs.isEmpty else { return true }
+
+        var requests: [(String, UInt64, HermesRunCancellation)] = []
+        for runID in runIDs {
+            guard var owner = hermesCancellationOwners[runID] else { continue }
+            _ = owner.state.requestCancellation()
+            hermesCancellationOwners[runID] = owner
+            owner.onCancellationRequested()
+            requests.append((runID, owner.state.generation, owner.cancellation))
+        }
+
+        let outcomes = await withTaskGroup(
+            of: (String, UInt64, Result<HermesCancellationResultDTO, Error>).self,
+            returning: [(String, UInt64, Result<HermesCancellationResultDTO, Error>)].self
+        ) { group in
+            for (runID, generation, cancellation) in requests {
+                group.addTask {
+                    do {
+                        return (
+                            runID,
+                            generation,
+                            .success(try await cancellation.cancelAndWait())
+                        )
+                    } catch {
+                        return (runID, generation, .failure(error))
+                    }
+                }
+            }
+            var values: [(String, UInt64, Result<HermesCancellationResultDTO, Error>)] = []
+            for await value in group {
+                values.append(value)
+            }
+            return values
+        }
+
+        var allConfirmed = true
+        for (runID, generation, outcome) in outcomes {
+            guard var owner = hermesCancellationOwners[runID] else {
+                continue
+            }
+            guard owner.state.generation == generation else {
+                allConfirmed = false
+                continue
+            }
+
+            switch outcome {
+            case .success(let result):
+                let accepted = owner.state.applyCancellationResult(
+                    runID: result.runID,
+                    status: result.status,
+                    confirmed: result.confirmed,
+                    generation: generation,
+                    currentGeneration: owner.state.generation
+                )
+                guard accepted else {
+                    allConfirmed = false
+                    let mismatch = RuntimeClientError.streamFailed(
+                        "Hermes cancellation returned a mismatched run ID"
+                    )
+                    owner.onOutcome(.failure(mismatch))
+                    continue
+                }
+                hermesCancellationOwners[runID] = owner
+                owner.onOutcome(.success(result))
+                if result.confirmed {
+                    unregisterHermesCancellationOwner(
+                        runID: runID,
+                        generation: generation
+                    )
+                } else {
+                    allConfirmed = false
+                }
+            case .failure(let error):
+                _ = owner.state.applyExecutionTerminationFailure(
+                    runID: runID,
+                    generation: generation,
+                    currentGeneration: owner.state.generation
+                )
+                hermesCancellationOwners[runID] = owner
+                owner.onOutcome(.failure(error))
+                allConfirmed = false
+            }
+        }
+
+        let remainingStates = hermesCancellationOwners.values.map(\.state)
+        let policyDecision = HermesOwnedSidecarShutdownPolicy.decision(
+            for: intent,
+            owners: remainingStates
+        )
+        return allConfirmed && policyDecision == .proceed
     }
 
     private func beginStartup() {
@@ -202,7 +382,7 @@ final class RuntimeManager: ObservableObject {
     }
 
     func cancelStream() {
-        guard let appModel else { return }
+        guard appModel != nil else { return }
         guard let cancellation = activeHermesCancellation,
               let runID = activeHermesRunID,
               let streamAttempt = activePrompt?.streamAttempt else {
@@ -210,10 +390,8 @@ final class RuntimeManager: ObservableObject {
             return
         }
 
-        appModel.status = .working
-        appModel.statusDetail = "Stopping agent…"
-        if let streamTask {
-            streamTask.cancel()
+        requestChatCancellation(runID: runID, streamAttempt: streamAttempt)
+        if streamTask != nil {
             return
         }
 
@@ -227,6 +405,19 @@ final class RuntimeManager: ObservableObject {
                 streamAttempt: streamAttempt
             )
         }
+    }
+
+    private func requestChatCancellation(runID: String, streamAttempt: UInt64) {
+        guard activeHermesRunID == runID,
+              activePrompt?.streamAttempt == streamAttempt else { return }
+        if var owner = hermesCancellationOwners[runID] {
+            _ = owner.state.requestCancellation()
+            hermesCancellationOwners[runID] = owner
+        }
+        appModel?.isStreaming = true
+        appModel?.status = .working
+        appModel?.statusDetail = "Stopping agent…"
+        streamTask?.cancel()
     }
 
     /// Shared stream completion for cancel / success / error (W9).
@@ -378,6 +569,27 @@ final class RuntimeManager: ObservableObject {
         }
         activeHermesRunID = hermesRunID
         activeHermesCancellation = cancellation
+        if let hermesRunID, let cancellation {
+            registerHermesCancellationOwner(
+                runID: hermesRunID,
+                generation: streamAttempt,
+                cancellation: cancellation,
+                onCancellationRequested: { [weak self] in
+                    self?.requestChatCancellation(
+                        runID: hermesRunID,
+                        streamAttempt: streamAttempt
+                    )
+                },
+                onOutcome: { [weak self] outcome in
+                    self?.applyHermesCancellationOutcome(
+                        outcome,
+                        runID: hermesRunID,
+                        streamGeneration: streamGeneration,
+                        streamAttempt: streamAttempt
+                    )
+                }
+            )
+        }
         streamTask?.cancel()
         streamTask = Task { [weak self] in
             guard let self else { return }
@@ -414,6 +626,21 @@ final class RuntimeManager: ObservableObject {
                         self.streamTask = nil
                         self.finishStream(on: appModel, status: .ready, detail: "Stopped")
                     }
+                } catch let RuntimeClientError.runtime(code, message)
+                    where code == "termination_failed" {
+                    let result = HermesCancellationResultDTO(
+                        runID: hermesRunID,
+                        status: "termination_failed",
+                        confirmed: false,
+                        retryable: true,
+                        message: message
+                    )
+                    self.applyHermesCancellationOutcome(
+                        .success(result),
+                        runID: hermesRunID ?? "",
+                        streamGeneration: streamGeneration,
+                        streamAttempt: streamAttempt
+                    )
                 } catch {
                     guard self.isCurrent(streamGeneration),
                           self.activePrompt?.streamAttempt == streamAttempt,
@@ -446,6 +673,20 @@ final class RuntimeManager: ObservableObject {
             outcome = .failure(error)
         }
 
+        applyHermesCancellationOutcome(
+            outcome,
+            runID: runID,
+            streamGeneration: streamGeneration,
+            streamAttempt: streamAttempt
+        )
+    }
+
+    private func applyHermesCancellationOutcome(
+        _ outcome: Result<HermesCancellationResultDTO, Error>,
+        runID: String,
+        streamGeneration: UInt64,
+        streamAttempt: UInt64
+    ) {
         guard lifecycleGeneration == streamGeneration,
               activePrompt?.streamAttempt == streamAttempt,
               activeHermesRunID == runID,
@@ -453,18 +694,40 @@ final class RuntimeManager: ObservableObject {
         streamTask = nil
 
         switch outcome {
-        case .success(let result) where result.confirmed:
-            preservePromptForRetry(on: appModel)
-            clearHermesCancellation(runID: runID)
-            finishStream(on: appModel, status: .ready, detail: result.message)
-            appModel.actionFeedback = result.message
         case .success(let result):
-            let message = "\(result.message) Press Stop again to retry."
-            appModel.isStreaming = true
-            appModel.status = .working
-            appModel.statusDetail = message
-            appModel.actionFeedback = message
+            guard var owner = hermesCancellationOwners[runID],
+                  owner.state.applyCancellationResult(
+                    runID: result.runID,
+                    status: result.status,
+                    confirmed: result.confirmed,
+                    generation: streamAttempt,
+                    currentGeneration: owner.state.generation
+                  ) else {
+                let message = "Hermes stop confirmation did not match this run. Press Stop again to retry."
+                appModel.isStreaming = true
+                appModel.status = .working
+                appModel.statusDetail = message
+                appModel.actionFeedback = message
+                return
+            }
+            hermesCancellationOwners[runID] = owner
+            if result.confirmed {
+                preservePromptForRetry(on: appModel)
+                clearHermesCancellation(runID: runID)
+                finishStream(on: appModel, status: .ready, detail: result.message)
+                appModel.actionFeedback = result.message
+            } else {
+                let message = "\(result.message) Press Stop again to retry."
+                appModel.isStreaming = true
+                appModel.status = .working
+                appModel.statusDetail = message
+                appModel.actionFeedback = message
+            }
         case .failure(let error):
+            noteHermesExecutionTerminationFailure(
+                runID: runID,
+                generation: streamAttempt
+            )
             let message = "Couldn’t stop agent: \(error.localizedDescription). Press Stop again to retry."
             appModel.isStreaming = true
             appModel.status = .working
@@ -475,6 +738,9 @@ final class RuntimeManager: ObservableObject {
 
     private func clearHermesCancellation(runID: String?) {
         guard activeHermesRunID == runID else { return }
+        if let runID {
+            hermesCancellationOwners.removeValue(forKey: runID)
+        }
         activeHermesRunID = nil
         activeHermesCancellation = nil
     }

@@ -38,6 +38,13 @@ struct HermesCancellationResultDTO: Decodable, Equatable, Sendable {
     }
 }
 
+private struct HermesChatResultDTO: Decodable {
+    let ok: Bool?
+    let text: String?
+    let error: String?
+    let termination: HermesCancellationResultDTO?
+}
+
 struct CUAStatusDTO: Decodable {
     let installed: Bool?
     let path: String?
@@ -116,6 +123,37 @@ enum RuntimeClientError: LocalizedError {
             return "Runtime error (\(code)): \(ConduitLog.redact(message))"
         case .streamFailed(let msg): return ConduitLog.redact(msg)
         }
+    }
+}
+
+struct HermesExecutionTerminationError: LocalizedError, Sendable {
+    let result: HermesCancellationResultDTO
+
+    var errorDescription: String? {
+        result.message
+    }
+}
+
+enum HermesChatResponsePolicy {
+    static func output(data: Data, statusCode: Int) throws -> String {
+        let decoded = try? JSONDecoder().decode(HermesChatResultDTO.self, from: data)
+        if let termination = decoded?.termination, !termination.confirmed {
+            throw HermesExecutionTerminationError(result: termination)
+        }
+        guard (200...299).contains(statusCode) else {
+            let message = String(data: data, encoding: .utf8) ?? "HTTP \(statusCode)"
+            throw RuntimeClientError.http(statusCode, message)
+        }
+        return decoded?.text
+            ?? decoded?.error
+            ?? String(data: data, encoding: .utf8)
+            ?? "No response"
+    }
+}
+
+enum SidecarTransportCancellationPolicy {
+    static func isCancellation(taskCancelled: Bool, error: Error) -> Bool {
+        taskCancelled || (error as? URLError)?.code == .cancelled
     }
 }
 
@@ -307,7 +345,10 @@ actor SidecarHTTPClient {
                 throw RuntimeClientError.streamFailed("Stream ended before done")
             }
         } catch {
-            if Task.isCancelled || (error as? URLError)?.code == .cancelled {
+            if SidecarTransportCancellationPolicy.isCancellation(
+                taskCancelled: Task.isCancelled,
+                error: error
+            ) {
                 throw CancellationError()
             }
             throw error
@@ -339,11 +380,25 @@ actor SidecarHTTPClient {
             "computer_use": computerUse,
             "run_id": runID
         ]
-        let data = try await post(path: "/v1/super/hermes/chat", body: body)
-        if let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            return (obj["text"] as? String) ?? (obj["error"] as? String) ?? "No response"
+        do {
+            let (data, response) = try await postResponse(
+                path: "/v1/super/hermes/chat",
+                body: body,
+                timeoutInterval: 600
+            )
+            return try HermesChatResponsePolicy.output(
+                data: data,
+                statusCode: response.statusCode
+            )
+        } catch {
+            if SidecarTransportCancellationPolicy.isCancellation(
+                taskCancelled: Task.isCancelled,
+                error: error
+            ) {
+                throw CancellationError()
+            }
+            throw error
         }
-        return String(data: data, encoding: .utf8) ?? ""
     }
 
     func cancelHermesRun(runID: String) async throws -> HermesCancellationResultDTO {
@@ -380,6 +435,23 @@ actor SidecarHTTPClient {
         body: [String: Any],
         timeoutInterval: TimeInterval = 600
     ) async throws -> Data {
+        let (data, response) = try await postResponse(
+            path: path,
+            body: body,
+            timeoutInterval: timeoutInterval
+        )
+        if !(200...299).contains(response.statusCode) {
+            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(response.statusCode)"
+            throw RuntimeClientError.http(response.statusCode, msg)
+        }
+        return data
+    }
+
+    private func postResponse(
+        path: String,
+        body: [String: Any],
+        timeoutInterval: TimeInterval
+    ) async throws -> (Data, HTTPURLResponse) {
         let full = URL(string: baseURL.absoluteString + path)!
         var req = URLRequest(url: full)
         req.httpMethod = "POST"
@@ -394,10 +466,6 @@ actor SidecarHTTPClient {
         if http.statusCode == 401 {
             throw RuntimeClientError.unauthorized
         }
-        if !(200...299).contains(http.statusCode) {
-            let msg = String(data: data, encoding: .utf8) ?? "HTTP \(http.statusCode)"
-            throw RuntimeClientError.http(http.statusCode, msg)
-        }
-        return data
+        return (data, http)
     }
 }

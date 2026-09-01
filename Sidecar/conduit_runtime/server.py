@@ -31,6 +31,19 @@ HERMES_CANCELLATION_STATUSES = {
 }
 
 
+def invalid_run_id_payload(run_id: Any) -> Dict[str, Any]:
+    return {
+        "ok": False,
+        "error": "invalid_run_id",
+        "run_id": run_id,
+        "message": "A non-empty run_id is required.",
+    }
+
+
+def valid_run_id(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
 # Super engines (Hermes / CUA / Dayflow)
 try:
     from super_engines import (
@@ -375,7 +388,17 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, result)
             return
 
-        if path == "/v1/super/hermes/chat" and hermes_chat:
+        if path == "/v1/super/hermes/chat":
+            run_id = req.get("run_id")
+            if not valid_run_id(run_id):
+                self._send_json(400, invalid_run_id_payload(run_id))
+                return
+            if not hermes_chat:
+                self._send_json(
+                    503,
+                    {"ok": False, "error": "hermes_unavailable", "run_id": run_id},
+                )
+                return
             prompt = req.get("prompt") or req.get("query") or ""
             result = hermes_chat(
                 prompt,
@@ -383,7 +406,7 @@ class Handler(BaseHTTPRequestHandler):
                 toolsets=req.get("toolsets"),
                 computer_use=bool(req.get("computer_use")),
                 timeout=int(req.get("timeout") or 180),
-                run_id=req.get("run_id"),
+                run_id=run_id,
             )
             self._send_json(200 if result.get("ok") else 502, result)
             return
@@ -397,6 +420,12 @@ class Handler(BaseHTTPRequestHandler):
         creds = req.get("credentials") or {}
         engine = (req.get("engine") or "").lower()
         computer_use = bool(req.get("computer_use"))
+
+        if identity == "hermes" or engine == "hermes":
+            run_id = req.get("run_id")
+            if not valid_run_id(run_id):
+                self._send_json(400, invalid_run_id_payload(run_id))
+                return
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -418,7 +447,7 @@ class Handler(BaseHTTPRequestHandler):
                     result = hermes_chat(
                         prompt,
                         computer_use=computer_use,
-                        run_id=req.get("run_id"),
+                        run_id=run_id,
                     )
                     text = result.get("text") or result.get("error") or "No response"
                     # Fake stream for UI
@@ -426,13 +455,27 @@ class Handler(BaseHTTPRequestHandler):
                     if result.get("ok"):
                         self.wfile.write(sse("assistant.completed", {"text": text}))
                     else:
+                        termination = result.get("termination")
+                        error_payload = {
+                            "code": str(result.get("error") or "hermes_failed"),
+                            "message": redact(
+                                str(
+                                    (termination or {}).get("message")
+                                    or result.get("stderr")
+                                    or result.get("error")
+                                    or text
+                                    or "hermes error"
+                                )
+                            ),
+                        }
+                        if isinstance(termination, dict):
+                            for field in ("run_id", "status", "confirmed", "retryable"):
+                                if field in termination:
+                                    error_payload[field] = termination[field]
                         self.wfile.write(
                             sse(
                                 "runtime.error",
-                                {
-                                    "code": "hermes_failed",
-                                    "message": redact(str(result.get("stderr") or result.get("error") or text or "hermes error")),
-                                },
+                                error_payload,
                             )
                         )
                     self.wfile.write(sse("done"))

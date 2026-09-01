@@ -28,6 +28,7 @@ final class SuperPanelModel: ObservableObject {
     private var hermesGeneration: UInt64 = 0
     private var hermesRunID: String?
     private var hermesCancellation: HermesRunCancellation?
+    private weak var runtime: RuntimeManager?
 
     var busy: Bool { operation != .idle }
     var isHermesRunning: Bool { operation == .runningHermes }
@@ -127,10 +128,11 @@ final class SuperPanelModel: ObservableObject {
 
     @MainActor
     func runHermes(
-        client: SidecarHTTPClient,
+        runtime: RuntimeManager,
         computerUse: Bool,
         appModel: AppModel
     ) {
+        let client = runtime.sidecarClient
         guard hermesOK else {
             log = appModel.hermesReadiness.detail
             return
@@ -165,8 +167,27 @@ final class SuperPanelModel: ObservableObject {
         }
         hermesRunID = runID
         hermesCancellation = cancellation
+        self.runtime = runtime
         canRetryHermesCancellation = false
         operation = .runningHermes
+        runtime.registerHermesCancellationOwner(
+            runID: runID,
+            generation: generation,
+            cancellation: cancellation,
+            onCancellationRequested: { [weak self] in
+                self?.requestHermesCancellation(
+                    runID: runID,
+                    generation: generation
+                )
+            },
+            onOutcome: { [weak self] outcome in
+                self?.applyHermesCancellationOutcome(
+                    outcome,
+                    runID: runID,
+                    generation: generation
+                )
+            }
+        )
         hermesTask = Task { @MainActor [weak self] in
             await withTaskCancellationHandler {
                 do {
@@ -187,6 +208,13 @@ final class SuperPanelModel: ObservableObject {
                         runID: runID,
                         generation: generation
                     )
+                } catch let error as HermesExecutionTerminationError {
+                    guard let self, self.hermesGeneration == generation else { return }
+                    self.applyHermesCancellationOutcome(
+                        .success(error.result),
+                        runID: runID,
+                        generation: generation
+                    )
                 } catch {
                     guard let self, self.hermesGeneration == generation else { return }
                     self.log = "Agent error: \(error.localizedDescription)"
@@ -203,10 +231,10 @@ final class SuperPanelModel: ObservableObject {
               let cancellation = hermesCancellation else { return }
 
         if operation == .runningHermes, let task = hermesTask {
-            operation = .cancellingHermes
-            canRetryHermesCancellation = false
-            log = "Stopping agent…"
-            task.cancel()
+            requestHermesCancellation(
+                runID: runID,
+                generation: hermesGeneration
+            )
             await task.value
             return
         }
@@ -235,15 +263,53 @@ final class SuperPanelModel: ObservableObject {
 
         guard hermesGeneration == generation, hermesRunID == runID else { return }
         hermesTask = nil
+        applyHermesCancellationOutcome(
+            outcome,
+            runID: runID,
+            generation: generation
+        )
+    }
+
+    private func requestHermesCancellation(runID: String, generation: UInt64) {
+        guard hermesGeneration == generation, hermesRunID == runID else { return }
+        operation = .cancellingHermes
+        canRetryHermesCancellation = false
+        log = "Stopping agent…"
+        hermesTask?.cancel()
+    }
+
+    private func applyHermesCancellationOutcome(
+        _ outcome: Result<HermesCancellationResultDTO, Error>,
+        runID: String,
+        generation: UInt64
+    ) {
+        guard hermesGeneration == generation, hermesRunID == runID else { return }
+        hermesTask = nil
         switch outcome {
-        case .success(let result) where result.confirmed:
-            log = result.message
-            finishHermesRun()
         case .success(let result):
-            operation = .cancellingHermes
-            canRetryHermesCancellation = result.retryable
-            log = "\(result.message) Retry stop to try again."
+            guard runtime?.recordHermesCancellationResult(
+                result,
+                runID: runID,
+                generation: generation
+            ) == true else {
+                operation = .cancellingHermes
+                canRetryHermesCancellation = true
+                log = "Stop confirmation did not match this run. Retry stop to try again."
+                return
+            }
+            if result.confirmed {
+                log = result.message
+                finishHermesRun()
+            } else {
+                operation = .cancellingHermes
+                canRetryHermesCancellation = result.retryable
+                log = "\(result.message) Retry stop to try again."
+            }
         case .failure(let error):
+            runtime?.noteHermesExecutionTerminationFailure(
+                runID: runID,
+                generation: generation
+            )
             operation = .cancellingHermes
             canRetryHermesCancellation = true
             log = "Couldn’t stop agent: \(error.localizedDescription). Retry stop to try again."
@@ -251,6 +317,12 @@ final class SuperPanelModel: ObservableObject {
     }
 
     private func finishHermesRun() {
+        if let runID = hermesRunID {
+            runtime?.unregisterHermesCancellationOwner(
+                runID: runID,
+                generation: hermesGeneration
+            )
+        }
         hermesTask = nil
         hermesRunID = nil
         hermesCancellation = nil
@@ -393,7 +465,7 @@ struct SuperView: View {
                         }
                     } else {
                         panel.runHermes(
-                            client: runtime.sidecarClient,
+                            runtime: runtime,
                             computerUse: appModel.hermesComputerUse,
                             appModel: appModel
                         )

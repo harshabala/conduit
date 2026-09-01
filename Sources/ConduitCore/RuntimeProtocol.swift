@@ -209,6 +209,127 @@ public enum RuntimeLifecyclePolicy {
     }
 }
 
+public enum HermesCancellationPhase: Equatable, Sendable {
+    case running
+    case cancelling
+    case pending
+    case terminationFailed
+    case confirmed
+}
+
+public struct HermesCancellationOwnershipState: Equatable, Sendable {
+    public let runID: String
+    public let generation: UInt64
+    public private(set) var phase: HermesCancellationPhase
+
+    public init(
+        runID: String,
+        generation: UInt64,
+        phase: HermesCancellationPhase
+    ) {
+        self.runID = runID
+        self.generation = generation
+        self.phase = phase
+    }
+
+    public var shouldRetainOwnership: Bool {
+        phase != .confirmed
+    }
+
+    public var canRetry: Bool {
+        phase == .pending || phase == .terminationFailed
+    }
+
+    public var permitsOwnedSidecarShutdown: Bool {
+        phase == .confirmed
+    }
+
+    @discardableResult
+    public mutating func requestRetry() -> Bool {
+        guard canRetry else { return false }
+        phase = .cancelling
+        return true
+    }
+
+    @discardableResult
+    public mutating func requestCancellation() -> Bool {
+        guard phase != .confirmed else { return false }
+        phase = .cancelling
+        return true
+    }
+
+    @discardableResult
+    public mutating func applyExecutionTerminationFailure(
+        runID: String,
+        generation: UInt64,
+        currentGeneration: UInt64
+    ) -> Bool {
+        guard accepts(
+            runID: runID,
+            generation: generation,
+            currentGeneration: currentGeneration
+        ) else { return false }
+        phase = .terminationFailed
+        return true
+    }
+
+    @discardableResult
+    public mutating func applyCancellationResult(
+        runID: String?,
+        status: String,
+        confirmed: Bool,
+        generation: UInt64,
+        currentGeneration: UInt64
+    ) -> Bool {
+        guard let runID,
+              accepts(
+                runID: runID,
+                generation: generation,
+                currentGeneration: currentGeneration
+              ) else { return false }
+        if confirmed {
+            phase = .confirmed
+        } else if status == "pending" {
+            phase = .pending
+        } else {
+            phase = .terminationFailed
+        }
+        return true
+    }
+
+    private func accepts(
+        runID: String,
+        generation: UInt64,
+        currentGeneration: UInt64
+    ) -> Bool {
+        self.runID == runID
+            && self.generation == generation
+            && generation == currentGeneration
+    }
+}
+
+public enum HermesOwnedSidecarLifecycleIntent: Equatable, Sendable {
+    case restart
+    case quit
+}
+
+public enum HermesOwnedSidecarShutdownDecision: Equatable, Sendable {
+    case proceed
+    case deferForRetry
+}
+
+public enum HermesOwnedSidecarShutdownPolicy {
+    public static func decision(
+        for intent: HermesOwnedSidecarLifecycleIntent,
+        owners: [HermesCancellationOwnershipState]
+    ) -> HermesOwnedSidecarShutdownDecision {
+        _ = intent
+        return owners.allSatisfy(\.permitsOwnedSidecarShutdown)
+            ? .proceed
+            : .deferForRetry
+    }
+}
+
 public enum RuntimeChatRetryPolicy {
     public static func shouldAppendUserMessage(
         submittedPrompt: String,

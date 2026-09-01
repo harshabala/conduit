@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import shutil
 import sqlite3
 import subprocess
@@ -77,48 +78,90 @@ def hermes_bin() -> Optional[str]:
 @dataclass
 class HermesRunSlot:
     process: Optional[subprocess.Popen] = None
+    process_group_id: Optional[int] = None
     cancel_requested: bool = False
     terminal_status: Optional[str] = None
     detail: str = ""
     reserved: bool = False
+    termination_in_progress: bool = False
+    created_at: float = 0.0
+    updated_at: float = 0.0
+    terminal_at: Optional[float] = None
+
+
+def _process_group_exists(process_group_id: int) -> bool:
+    try:
+        os.killpg(process_group_id, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _owned_group_stopped(
+    process: subprocess.Popen,
+    process_group_id: int,
+) -> bool:
+    return process.poll() is not None and not _process_group_exists(process_group_id)
+
+
+def _wait_for_owned_group(
+    process: subprocess.Popen,
+    process_group_id: int,
+    timeout: float,
+) -> bool:
+    deadline = time.monotonic() + max(0.0, timeout)
+    if process.poll() is None:
+        try:
+            process.wait(timeout=max(0.0, timeout))
+        except subprocess.TimeoutExpired:
+            pass
+        except Exception:
+            return _owned_group_stopped(process, process_group_id)
+    while not _owned_group_stopped(process, process_group_id):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        time.sleep(min(0.01, remaining))
+    return True
 
 
 def _terminate_process(
     process: subprocess.Popen,
     *,
+    process_group_id: int,
     term_grace_seconds: float = 2.0,
     kill_grace_seconds: float = 2.0,
 ) -> str:
-    """Stop a Hermes process and report only poll-confirmed outcomes."""
-    if process.poll() is not None:
+    """Stop an explicitly owned Hermes process group."""
+    if process_group_id != process.pid:
+        return "termination_failed"
+    if _owned_group_stopped(process, process_group_id):
         return "already_exited"
 
     try:
-        process.terminate()
+        os.killpg(process_group_id, signal.SIGTERM)
+    except ProcessLookupError:
+        if _owned_group_stopped(process, process_group_id):
+            return "already_exited"
     except Exception:
-        return "already_exited" if process.poll() is not None else "termination_failed"
-
-    try:
-        process.wait(timeout=term_grace_seconds)
-    except subprocess.TimeoutExpired:
         pass
-    except Exception:
-        return "already_exited" if process.poll() is not None else "termination_failed"
-    if process.poll() is not None:
+    if _wait_for_owned_group(process, process_group_id, term_grace_seconds):
         return "confirmed_stopped"
 
     try:
-        process.kill()
+        os.killpg(process_group_id, signal.SIGKILL)
+    except ProcessLookupError:
+        if _owned_group_stopped(process, process_group_id):
+            return "confirmed_stopped"
     except Exception:
-        return "confirmed_stopped" if process.poll() is not None else "termination_failed"
-
-    try:
-        process.wait(timeout=kill_grace_seconds)
-    except subprocess.TimeoutExpired:
         pass
-    except Exception:
-        return "confirmed_stopped" if process.poll() is not None else "termination_failed"
-    return "confirmed_stopped" if process.poll() is not None else "termination_failed"
+    return (
+        "confirmed_stopped"
+        if _wait_for_owned_group(process, process_group_id, kill_grace_seconds)
+        else "termination_failed"
+    )
 
 
 def _cancellation_payload(
@@ -151,20 +194,27 @@ class HermesRunRegistry:
         *,
         term_grace_seconds: float = 2.0,
         kill_grace_seconds: float = 2.0,
+        tombstone_ttl_seconds: float = 600.0,
+        max_tombstones: int = 2048,
+        clock=time.monotonic,
     ) -> None:
         self._condition = threading.Condition(threading.Lock())
         self._slots: Dict[str, HermesRunSlot] = {}
         self._term_grace_seconds = term_grace_seconds
         self._kill_grace_seconds = kill_grace_seconds
+        self._tombstone_ttl_seconds = max(0.0, tombstone_ttl_seconds)
+        self._max_tombstones = max(0, max_tombstones)
+        self._clock = clock
 
     def reserve(self, run_id: str) -> bool:
         key = run_id.strip()
         if not key:
             return False
         with self._condition:
+            self._prune_locked()
             slot = self._slots.get(key)
             if slot is None:
-                self._slots[key] = HermesRunSlot(reserved=True)
+                self._slots[key] = self._new_slot(reserved=True)
                 return True
             if (
                 slot.process is None
@@ -174,40 +224,49 @@ class HermesRunRegistry:
             ):
                 slot.reserved = True
                 slot.terminal_status = None
+                slot.terminal_at = None
+                slot.updated_at = self._clock()
                 return True
             if (
                 slot.process is None
                 and not slot.reserved
                 and slot.terminal_status in {"confirmed_stopped", "already_exited"}
             ):
-                self._slots[key] = HermesRunSlot(reserved=True)
+                self._slots[key] = self._new_slot(reserved=True)
                 return True
             return False
 
-    def register(self, run_id: str, process: subprocess.Popen) -> str:
+    def register(
+        self,
+        run_id: str,
+        process: subprocess.Popen,
+        process_group_id: int,
+    ) -> str:
         key = run_id.strip()
         with self._condition:
+            self._prune_locked()
             slot = self._slots.get(key)
-            if slot is None:
-                slot = HermesRunSlot(reserved=True)
-                self._slots[key] = slot
+            if slot is None or not slot.reserved:
+                return "unreserved_run_id"
             if slot.process is not None:
                 return "duplicate_run_id"
-            if not slot.reserved and not slot.cancel_requested:
-                return "duplicate_run_id"
+            if process_group_id != process.pid:
+                return "invalid_process_group"
 
             slot.process = process
-            slot.reserved = True
+            slot.process_group_id = process_group_id
             slot.terminal_status = None
+            slot.terminal_at = None
             slot.detail = ""
+            slot.updated_at = self._clock()
             if not slot.cancel_requested:
                 self._condition.notify_all()
                 return "registered"
+            slot.termination_in_progress = True
 
-            status = self._terminate_locked(process)
-            self._record_termination_locked(slot, status)
-            self._condition.notify_all()
-            return status
+        status = self._terminate(process, process_group_id)
+        self._complete_termination(key, slot, process, status)
+        return status
 
     def cancel(self, run_id: Optional[str]) -> Dict[str, Any]:
         key = run_id.strip() if isinstance(run_id, str) else ""
@@ -215,42 +274,72 @@ class HermesRunRegistry:
             return _cancellation_payload(run_id, "not_found")
 
         with self._condition:
+            self._prune_locked()
             slot = self._slots.get(key)
             if slot is None:
-                slot = HermesRunSlot(
+                now = self._clock()
+                slot = self._new_slot(
                     cancel_requested=True,
                     terminal_status="pending",
+                    terminal_at=now,
                 )
                 self._slots[key] = slot
+                self._prune_locked()
                 self._condition.notify_all()
                 return _cancellation_payload(key, "pending")
 
             slot.cancel_requested = True
+            slot.updated_at = self._clock()
             if slot.process is None:
                 if slot.terminal_status in {"confirmed_stopped", "already_exited"}:
                     return _cancellation_payload(key, slot.terminal_status, slot.detail)
                 slot.terminal_status = "pending"
+                slot.terminal_at = self._clock()
                 slot.detail = ""
+                self._prune_locked()
                 self._condition.notify_all()
                 return _cancellation_payload(key, "pending")
 
-            status = self._terminate_locked(slot.process)
-            self._record_termination_locked(slot, status)
-            self._condition.notify_all()
-            return _cancellation_payload(key, status, slot.detail)
+            if slot.termination_in_progress:
+                while slot.termination_in_progress:
+                    self._condition.wait()
+                status = slot.terminal_status or "termination_failed"
+                return _cancellation_payload(key, status, slot.detail)
+
+            slot.termination_in_progress = True
+            process = slot.process
+            process_group_id = slot.process_group_id
+            if process_group_id is None:
+                slot.termination_in_progress = False
+                return _cancellation_payload(key, "termination_failed")
+
+        status = self._terminate(process, process_group_id)
+        detail = self._complete_termination(key, slot, process, status)
+        return _cancellation_payload(key, status, detail)
 
     def finish(self, run_id: str, process: subprocess.Popen) -> bool:
-        """Release a process only after its exit is confirmed by poll()."""
+        """Release a process only after its parent and process group exit."""
         key = run_id.strip()
         with self._condition:
             slot = self._slots.get(key)
-            if slot is None or slot.process is not process or process.poll() is None:
+            if (
+                slot is None
+                or slot.process is not process
+                or slot.termination_in_progress
+                or slot.process_group_id is None
+                or not _owned_group_stopped(process, slot.process_group_id)
+            ):
                 return False
             slot.process = None
+            slot.process_group_id = None
             slot.reserved = False
             if slot.terminal_status not in {"confirmed_stopped", "already_exited"}:
                 slot.terminal_status = "already_exited"
                 slot.detail = "Hermes had already exited."
+            now = self._clock()
+            slot.updated_at = now
+            slot.terminal_at = now
+            self._prune_locked()
             self._condition.notify_all()
             return True
 
@@ -259,36 +348,93 @@ class HermesRunRegistry:
         key = run_id.strip()
         with self._condition:
             slot = self._slots.get(key)
-            if slot is None or slot.process is not None:
+            if slot is None or slot.process is not None or slot.termination_in_progress:
                 return
             if slot.cancel_requested:
                 slot.reserved = False
                 slot.terminal_status = "already_exited"
                 slot.detail = "Hermes never started."
+                now = self._clock()
+                slot.updated_at = now
+                slot.terminal_at = now
             else:
                 self._slots.pop(key, None)
+            self._prune_locked()
             self._condition.notify_all()
 
-    def _terminate_locked(self, process: subprocess.Popen) -> str:
+    def _terminate(self, process: subprocess.Popen, process_group_id: int) -> str:
         return _terminate_process(
             process,
+            process_group_id=process_group_id,
             term_grace_seconds=self._term_grace_seconds,
             kill_grace_seconds=self._kill_grace_seconds,
         )
 
-    @staticmethod
-    def _record_termination_locked(slot: HermesRunSlot, status: str) -> None:
-        slot.terminal_status = status
-        if status == "termination_failed":
-            slot.detail = "Hermes is still running after TERM and KILL. Retry stopping it."
-            return
-        slot.process = None
-        slot.reserved = False
-        slot.detail = (
-            "Hermes stopped."
-            if status == "confirmed_stopped"
-            else "Hermes had already exited."
+    def _complete_termination(
+        self,
+        run_id: str,
+        expected_slot: HermesRunSlot,
+        process: subprocess.Popen,
+        status: str,
+    ) -> str:
+        with self._condition:
+            slot = self._slots.get(run_id)
+            if slot is not expected_slot or slot.process is not process:
+                return "Hermes cancellation state changed unexpectedly."
+            slot.termination_in_progress = False
+            slot.terminal_status = status
+            now = self._clock()
+            slot.updated_at = now
+            slot.terminal_at = now
+            if status == "termination_failed":
+                slot.detail = (
+                    "Hermes is still running after TERM and KILL. Retry stopping it."
+                )
+            else:
+                slot.process = None
+                slot.process_group_id = None
+                slot.reserved = False
+                slot.detail = (
+                    "Hermes stopped."
+                    if status == "confirmed_stopped"
+                    else "Hermes had already exited."
+                )
+            self._prune_locked()
+            self._condition.notify_all()
+            return slot.detail
+
+    def _new_slot(self, **kwargs) -> HermesRunSlot:
+        now = self._clock()
+        return HermesRunSlot(created_at=now, updated_at=now, **kwargs)
+
+    def _prune_locked(self) -> None:
+        now = self._clock()
+
+        def removable(slot: HermesRunSlot) -> bool:
+            return (
+                slot.process is None
+                and not slot.reserved
+                and not slot.termination_in_progress
+                and slot.terminal_status
+                in {"pending", "confirmed_stopped", "already_exited"}
+            )
+
+        for key, slot in list(self._slots.items()):
+            reference = slot.terminal_at or slot.updated_at
+            if removable(slot) and now - reference >= self._tombstone_ttl_seconds:
+                self._slots.pop(key, None)
+
+        tombstones = sorted(
+            (
+                (key, slot)
+                for key, slot in self._slots.items()
+                if removable(slot)
+            ),
+            key=lambda item: item[1].terminal_at or item[1].updated_at,
         )
+        excess = len(tombstones) - self._max_tombstones
+        for key, _slot in tombstones[: max(0, excess)]:
+            self._slots.pop(key, None)
 
 
 _HERMES_RUN_REGISTRY = HermesRunRegistry()
@@ -416,21 +562,27 @@ def hermes_chat(
     run_id: Optional[str] = None,
 ) -> Dict[str, Any]:
     key = run_id.strip() if isinstance(run_id, str) else ""
-    reserved = False
-    if key:
-        reserved = _HERMES_RUN_REGISTRY.reserve(key)
-        if not reserved:
-            return {
-                "ok": False,
-                "error": "duplicate_run_id",
-                "text": "",
-                "engine": "hermes",
-            }
+    if not key:
+        return {
+            "ok": False,
+            "error": "invalid_run_id",
+            "message": "A non-empty run_id is required.",
+            "text": "",
+            "engine": "hermes",
+        }
+
+    reserved = _HERMES_RUN_REGISTRY.reserve(key)
+    if not reserved:
+        return {
+            "ok": False,
+            "error": "duplicate_run_id",
+            "text": "",
+            "engine": "hermes",
+        }
 
     hermes = hermes_bin()
     if not hermes:
-        if reserved:
-            _HERMES_RUN_REGISTRY.abandon_reservation(key)
+        _HERMES_RUN_REGISTRY.abandon_reservation(key)
         return {"ok": False, "error": "hermes_not_installed", "text": ""}
 
     args = [hermes, "chat", "-Q", "-q", prompt]
@@ -447,6 +599,8 @@ def hermes_chat(
     code = 127
     out = ""
     err = ""
+    error_code: Optional[str] = None
+    termination_result: Optional[Dict[str, Any]] = None
     try:
         process = subprocess.Popen(
             args,
@@ -454,19 +608,29 @@ def hermes_chat(
             stderr=subprocess.PIPE,
             text=True,
             env=os.environ.copy(),
+            start_new_session=True,
         )
-        if key:
-            registration = _HERMES_RUN_REGISTRY.register(key, process)
-        else:
-            registration = "registered"
+        registration = _HERMES_RUN_REGISTRY.register(key, process, process.pid)
 
         if registration == "termination_failed":
             code = 124
+            error_code = "termination_failed"
+            termination_result = _cancellation_payload(key, registration)
             err = "Hermes cancellation failed; process is still running."
-        elif registration == "duplicate_run_id":
-            _terminate_process(process)
+        elif registration in {"confirmed_stopped", "already_exited"}:
+            code = 130
+            error_code = "cancelled"
+            termination_result = _cancellation_payload(key, registration)
+            err = "Hermes was cancelled before execution began."
+        elif registration in {
+            "duplicate_run_id",
+            "unreserved_run_id",
+            "invalid_process_group",
+        }:
+            _terminate_process(process, process_group_id=process.pid)
             code = 125
-            err = "duplicate_run_id"
+            error_code = registration
+            err = registration
         else:
             try:
                 out, err = process.communicate(timeout=timeout)
@@ -474,10 +638,12 @@ def hermes_chat(
             except subprocess.TimeoutExpired as exc:
                 out = getattr(exc, "output", "") or ""
                 err = getattr(exc, "stderr", "") or ""
-                termination = _terminate_process(process)
-                if termination == "termination_failed":
+                termination_result = _HERMES_RUN_REGISTRY.cancel(key)
+                if termination_result["status"] == "termination_failed":
+                    error_code = "termination_failed"
                     err += "Hermes process survived TERM and KILL."
                 else:
+                    error_code = "timeout"
                     try:
                         trailing_out, trailing_err = process.communicate(timeout=2)
                         out += trailing_out or ""
@@ -490,11 +656,10 @@ def hermes_chat(
     except OSError as exc:
         code, err = 127, str(exc)
     finally:
-        if key and reserved:
-            if process is None:
-                _HERMES_RUN_REGISTRY.abandon_reservation(key)
-            elif process.poll() is not None:
-                _HERMES_RUN_REGISTRY.finish(key, process)
+        if process is None:
+            _HERMES_RUN_REGISTRY.abandon_reservation(key)
+        elif process.poll() is not None:
+            _HERMES_RUN_REGISTRY.finish(key, process)
 
     # Quiet mode prints response + session_id lines
     lines = [ln for ln in (out or "").splitlines() if ln.strip()]
@@ -503,13 +668,18 @@ def hermes_chat(
     text = "\n".join(text_lines).strip()
     if not text and err:
         text = err.strip()[:2000]
-    return {
+    result = {
         "ok": code == 0 and bool(text),
         "code": code,
         "text": text,
         "stderr": (err or "")[:500],
         "engine": "hermes",
     }
+    if error_code:
+        result["error"] = error_code
+    if termination_result:
+        result["termination"] = termination_result
+    return result
 
 
 def dayflow_db_path() -> Path:
