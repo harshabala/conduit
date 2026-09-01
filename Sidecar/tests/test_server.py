@@ -95,6 +95,39 @@ class _TimeoutCommunicateProcess(_ScriptedProcess):
         return ("", "")
 
 
+class _DiesAfterFinalFailedPollProcess(_ScriptedProcess):
+    """Exit immediately after TERM/KILL's last unsuccessful liveness poll."""
+
+    def __init__(self):
+        super().__init__(["timeout", "timeout"])
+        self._alive_polls_before_exit = None
+
+    def poll(self):
+        if self._alive_polls_before_exit is not None:
+            if self._alive_polls_before_exit > 0:
+                self._alive_polls_before_exit -= 1
+                return None
+            self.returncode = -9
+            self.group_alive = False
+            self._alive_polls_before_exit = None
+        return super().poll()
+
+    def wait(self, timeout):
+        try:
+            return super().wait(timeout)
+        except subprocess.TimeoutExpired:
+            if self.kill_calls:
+                self._alive_polls_before_exit = 1
+            raise
+
+
+class _TimeoutThenDiesAfterFinalFailedPollProcess(
+    _DiesAfterFinalFailedPollProcess
+):
+    def communicate(self, timeout):
+        raise subprocess.TimeoutExpired("hermes", timeout, output="partial")
+
+
 class _CommunicateOSErrorProcess(_ScriptedProcess):
     def communicate(self, timeout):
         raise OSError("Hermes output pipe failed")
@@ -144,6 +177,83 @@ class ServerTests(unittest.TestCase):
             "HermesRunRegistry must own reservation and cancellation state",
         )
         return registry_type(term_grace_seconds=0.001, kill_grace_seconds=0.001)
+
+    def assert_rest_and_sse_failure_match(
+        self,
+        result,
+        *,
+        run_id,
+        expected_code,
+        expected_process_code,
+        expected_message,
+    ):
+        rest_raw = json.dumps({"prompt": "hello", "run_id": run_id}).encode()
+        rest_handler = Handler.__new__(Handler)
+        rest_handler.path = "/v1/super/hermes/chat"
+        rest_handler.headers = {"Content-Length": str(len(rest_raw))}
+        rest_handler.rfile = io.BytesIO(rest_raw)
+        rest_handler.wfile = io.BytesIO()
+
+        with (
+            mock.patch.object(Handler, "_require_auth", return_value=True),
+            mock.patch.object(Handler, "send_response") as rest_send_response,
+            mock.patch.object(Handler, "send_header"),
+            mock.patch.object(Handler, "end_headers"),
+            mock.patch("server.hermes_chat", return_value=result),
+        ):
+            rest_handler.do_POST()
+
+        rest_send_response.assert_called_once_with(502)
+        rest = json.loads(rest_handler.wfile.getvalue())
+        termination = rest["termination"]
+        self.assertEqual(rest["code"], expected_process_code)
+        self.assertEqual(rest["error"], expected_code)
+        self.assertEqual(rest["stderr"], expected_message)
+        self.assertEqual(termination["run_id"], run_id)
+        self.assertEqual(termination["status"], "already_exited")
+        self.assertTrue(termination["confirmed"])
+        self.assertFalse(termination["retryable"])
+        self.assertEqual(termination["message"], expected_message)
+
+        sse_raw = json.dumps(
+            {
+                "identity_id": "hermes",
+                "engine": "hermes",
+                "run_id": run_id,
+                "messages": [{"role": "user", "content": "hello"}],
+            }
+        ).encode()
+        sse_handler = Handler.__new__(Handler)
+        sse_handler.path = "/v1/message"
+        sse_handler.headers = {"Content-Length": str(len(sse_raw))}
+        sse_handler.rfile = io.BytesIO(sse_raw)
+        sse_handler.wfile = io.BytesIO()
+        sse_handler.close_connection = False
+
+        with (
+            mock.patch.object(Handler, "_require_auth", return_value=True),
+            mock.patch.object(Handler, "send_response") as sse_send_response,
+            mock.patch.object(Handler, "send_header"),
+            mock.patch.object(Handler, "end_headers"),
+            mock.patch("server.hermes_chat", return_value=result),
+        ):
+            sse_handler.do_POST()
+
+        sse_send_response.assert_called_once_with(200)
+        frames = [
+            json.loads(line.removeprefix("data: "))
+            for line in sse_handler.wfile.getvalue().decode().splitlines()
+            if line.startswith("data: ")
+        ]
+        runtime_error = next(
+            frame["payload"]
+            for frame in frames
+            if frame["type"] == "runtime.error"
+        )
+        self.assertEqual(runtime_error["code"], rest["error"])
+        self.assertEqual(runtime_error["message"], rest["stderr"])
+        for field in ("run_id", "status", "confirmed", "retryable"):
+            self.assertEqual(runtime_error[field], termination[field])
 
     def test_redact_hides_api_key_assignment(self):
         self.assertEqual(
@@ -375,6 +485,59 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(termination.get("message"), execution_error)
         self.assertEqual(cancelled.get("status"), "already_exited")
         self.assertTrue(cancelled.get("confirmed"))
+
+    def test_cancel_before_registration_late_exit_is_consistent_in_rest_and_sse(self):
+        registry = super_engines.HermesRunRegistry(
+            term_grace_seconds=0,
+            kill_grace_seconds=0,
+        )
+        process = _DiesAfterFinalFailedPollProcess()
+        run_id = "run-cancel-late-exit"
+        self.assertEqual(registry.cancel(run_id)["status"], "pending")
+
+        with (
+            mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes"),
+            mock.patch("super_engines.subprocess.Popen", return_value=process),
+            mock.patch.object(super_engines, "_HERMES_RUN_REGISTRY", registry),
+            fake_process_groups(process),
+        ):
+            result = hermes_chat("hello", run_id=run_id)
+
+        self.assertEqual(process.terminate_calls, 1)
+        self.assertEqual(process.kill_calls, 1)
+        self.assert_rest_and_sse_failure_match(
+            result,
+            run_id=run_id,
+            expected_code="cancelled",
+            expected_process_code=130,
+            expected_message="Hermes was cancelled before execution began.",
+        )
+
+    def test_timeout_late_exit_is_consistent_in_rest_and_sse(self):
+        registry = super_engines.HermesRunRegistry(
+            term_grace_seconds=0,
+            kill_grace_seconds=0,
+        )
+        process = _TimeoutThenDiesAfterFinalFailedPollProcess()
+        run_id = "run-timeout-late-exit"
+
+        with (
+            mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes"),
+            mock.patch("super_engines.subprocess.Popen", return_value=process),
+            mock.patch.object(super_engines, "_HERMES_RUN_REGISTRY", registry),
+            fake_process_groups(process),
+        ):
+            result = hermes_chat("hello", timeout=1, run_id=run_id)
+
+        self.assertEqual(process.terminate_calls, 1)
+        self.assertEqual(process.kill_calls, 1)
+        self.assert_rest_and_sse_failure_match(
+            result,
+            run_id=run_id,
+            expected_code="timeout",
+            expected_process_code=124,
+            expected_message="Hermes execution timed out.",
+        )
 
     def test_missing_hermes_returns_confirmed_prelaunch_termination(self):
         registry = self.make_registry()

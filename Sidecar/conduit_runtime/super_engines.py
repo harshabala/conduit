@@ -638,6 +638,7 @@ def hermes_chat(
     out = ""
     err = ""
     error_code: Optional[str] = None
+    primary_failure: Optional[Tuple[int, str, str]] = None
     termination_result: Optional[Dict[str, Any]] = None
     registry_registered = False
     try:
@@ -658,6 +659,11 @@ def hermes_chat(
         }
 
         if registration == "termination_failed":
+            primary_failure = (
+                130,
+                "cancelled",
+                "Hermes was cancelled before execution began.",
+            )
             code = 124
             error_code = "termination_failed"
             termination_result = _cancellation_payload(key, registration)
@@ -689,6 +695,11 @@ def hermes_chat(
             except subprocess.TimeoutExpired as exc:
                 out = getattr(exc, "output", "") or ""
                 err = getattr(exc, "stderr", "") or ""
+                primary_failure = (
+                    124,
+                    "timeout",
+                    "Hermes execution timed out.",
+                )
                 termination_result = _HERMES_RUN_REGISTRY.cancel(key)
                 if termination_result["status"] == "termination_failed":
                     error_code = "termination_failed"
@@ -715,6 +726,8 @@ def hermes_chat(
         elif registry_registered:
             finished = _HERMES_RUN_REGISTRY.finish(key, process)
             if finished and termination_result and not termination_result["confirmed"]:
+                if primary_failure is not None:
+                    code, error_code, err = primary_failure
                 cleanup_detail = (err or out or "").strip()[:500]
                 termination_result = _cancellation_payload(
                     key,
