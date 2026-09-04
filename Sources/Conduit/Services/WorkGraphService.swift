@@ -20,14 +20,17 @@ struct WorkGraphLoadResult {
 final class WorkGraphService {
     let store: ObjectiveStoreProtocol
     let defaults: UserDefaults
+    let continuityService: ContinuityService?
     let activeObjectiveKey = "conduit.active_objective_id"
 
     init(
         store: ObjectiveStoreProtocol = ObjectiveStore.shared,
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        continuityService: ContinuityService? = nil
     ) {
         self.store = store
         self.defaults = defaults
+        self.continuityService = continuityService
     }
 
     func load() -> WorkGraphLoadResult {
@@ -91,6 +94,32 @@ final class WorkGraphService {
     @discardableResult
     func persist(on model: AppModel) -> Bool {
         guard !model.localStatePersistenceBlocked else { return false }
+
+        if let continuityService {
+            let objectives = model.objectives
+            let sessions = model.sessions
+            let actions = model.actionLog
+            let defaults = self.defaults
+            let activeObjectiveKey = self.activeObjectiveKey
+            continuityService.enqueuePersist(
+                objectives: objectives,
+                sessions: sessions,
+                actions: actions,
+                onError: { [weak model] error in
+                    DispatchQueue.main.async {
+                        model?.surfaceContinuityPersistenceFailure(error)
+                    }
+                },
+                onSuccess: { [weak model] in
+                    DispatchQueue.main.async {
+                        guard let model else { return }
+                        defaults.set(model.activeObjectiveID, forKey: activeObjectiveKey)
+                        model.clearLocalStatePersistenceError()
+                    }
+                }
+            )
+            return true
+        }
 
         switch store.saveObjectives(model.objectives) {
         case .success:

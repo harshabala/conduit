@@ -4,9 +4,14 @@ import Foundation
 /// Mutates AppModel `@Published` state via explicit `model` parameter.
 final class ActionPipeline {
     let actionStore: ActionStoreProtocol
+    let continuityService: ContinuityService?
 
-    init(actionStore: ActionStoreProtocol = ActionStore.shared) {
+    init(
+        actionStore: ActionStoreProtocol = ActionStore.shared,
+        continuityService: ContinuityService? = nil
+    ) {
         self.actionStore = actionStore
+        self.continuityService = continuityService
     }
 
     /// Max characters of CU prompt preview written to action audit (detail + payload).
@@ -40,6 +45,15 @@ final class ActionPipeline {
     @discardableResult
     func persist(on model: AppModel) -> Bool {
         guard !model.actionLogPersistenceBlocked else { return false }
+        if let continuityService {
+            let actions = model.actionLog
+            continuityService.enqueueActions(actions) { [weak model] error in
+                DispatchQueue.main.async {
+                    model?.surfaceContinuityPersistenceFailure(error)
+                }
+            }
+            return true
+        }
         switch actionStore.save(model.actionLog) {
         case .success:
             return true

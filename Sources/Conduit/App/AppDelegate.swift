@@ -9,9 +9,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case ready
     }
 
+    private let continuityService: ContinuityService?
+    private let appModel: AppModel
     private var menuBar: MenuBarController?
     private var rail: RailPanelController?
-    private let appModel = AppModel()
     private let runtime = RuntimeManager()
     private let focusSensor = FocusSensor()
     private let workMode = WorkModeController()
@@ -19,8 +20,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var terminationTask: Task<Void, Never>?
     private var didPrepareForTermination = false
 
+    override init() {
+        do {
+            let continuityService = try ContinuityService.live()
+            self.continuityService = continuityService
+            self.appModel = AppModel(continuityService: continuityService)
+        } catch {
+            self.continuityService = nil
+            self.appModel = AppModel(continuityInitializationError: error.localizedDescription)
+        }
+        super.init()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        appModel.loadPersisted()
+        Task { @MainActor [weak self] in
+            await self?.bootstrapAndStart()
+        }
+    }
+
+    private func bootstrapAndStart() async {
+        await appModel.loadPersistedContinuity()
         runtime.attach(appModel: appModel)
         runtime.startIfNeeded()
         focusSensor.start(interval: 1.0)
@@ -77,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     return
                 }
                 self.prepareForTermination()
+                await self.appModel.flushContinuityWrites()
                 self.terminationState = .ready
                 sender.reply(toApplicationShouldTerminate: true)
             }

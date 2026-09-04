@@ -255,6 +255,26 @@ final class ContinuityStoreTests: XCTestCase {
                     capturedAt: eightDaysAgo,
                     source: .user,
                     sensitivity: .userApprovedSnippet,
+                    snippet: "Expired override",
+                    expiresAt: now.addingTimeInterval(-1)
+                )
+            )
+            try transaction.insert(
+                ContextSnapshot(
+                    objectiveID: objective.id,
+                    capturedAt: old,
+                    source: .user,
+                    sensitivity: .userApprovedSnippet,
+                    snippet: "Explicitly retained",
+                    expiresAt: now.addingTimeInterval(60)
+                )
+            )
+            try transaction.insert(
+                ContextSnapshot(
+                    objectiveID: objective.id,
+                    capturedAt: eightDaysAgo,
+                    source: .user,
+                    sensitivity: .userApprovedSnippet,
                     snippet: "Pinned snippet",
                     pinned: true
                 )
@@ -264,9 +284,11 @@ final class ContinuityStoreTests: XCTestCase {
         try await store.compact(now: now)
 
         let snapshots = try await store.contextSnapshots(objectiveID: objective.id)
-        XCTAssertEqual(snapshots.count, 2)
+        XCTAssertEqual(snapshots.count, 3)
         XCTAssertTrue(snapshots.contains { $0.sensitivity == .metadataOnly && $0.appName == "Recent metadata" })
         XCTAssertTrue(snapshots.contains { $0.pinned && $0.snippet == "Pinned snippet" })
+        XCTAssertTrue(snapshots.contains { $0.snippet == "Explicitly retained" })
+        XCTAssertFalse(snapshots.contains { $0.snippet == "Expired override" })
     }
 
     func testEngineRunPersistsCancellationResult() async throws {
@@ -278,7 +300,7 @@ final class ContinuityStoreTests: XCTestCase {
             status: .cancelling,
             contextDigest: "digest",
             cancellationResult: EngineRunCancellationResult(
-                status: "pending",
+                status: .pending,
                 confirmed: false,
                 retryable: true,
                 message: "The provider stop is not yet confirmed."

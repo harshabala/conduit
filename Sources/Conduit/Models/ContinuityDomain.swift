@@ -8,6 +8,7 @@ enum ContinuityRecordKind: String, Codable, CaseIterable, Sendable {
     case approvalRecord = "approval_record"
     case actionEvidence = "action_evidence"
     case sessionSummary = "session_summary"
+    case actionRecord = "action_record"
 }
 
 enum ContinuityEventKind: String, Codable, CaseIterable, Sendable {
@@ -145,13 +146,21 @@ enum EngineRunRecordStatus: String, Codable, CaseIterable, Sendable {
     case failed
 }
 
+enum EngineCancellationStatus: String, Codable, CaseIterable, Sendable {
+    case confirmedStopped = "confirmed_stopped"
+    case alreadyExited = "already_exited"
+    case pending
+    case terminationFailed = "termination_failed"
+    case notFound = "not_found"
+}
+
 struct EngineRunCancellationResult: Codable, Equatable, Sendable {
-    let status: String
+    let status: EngineCancellationStatus
     let confirmed: Bool
     let retryable: Bool
     let message: String
 
-    init(status: String, confirmed: Bool, retryable: Bool, message: String) {
+    init(status: EngineCancellationStatus, confirmed: Bool, retryable: Bool, message: String) {
         self.status = status
         self.confirmed = confirmed
         self.retryable = retryable

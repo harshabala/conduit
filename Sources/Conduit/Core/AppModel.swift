@@ -10,6 +10,12 @@ enum AppStatus: String, Equatable {
     case starting = "Starting"
 }
 
+enum ContinuityBootstrapState: Equatable {
+    case loading
+    case ready
+    case failed(String)
+}
+
 enum RailTab: String, CaseIterable, Identifiable {
     case work
     case chat
@@ -123,6 +129,7 @@ final class AppModel: ObservableObject {
 
     let workGraph: WorkGraphService
     let actions: ActionPipeline
+    let continuityService: ContinuityService?
     private let credentialsSaver: (AppModel) throws -> Void
     private var engineRunStateMachine = EngineRunStateMachine()
 
@@ -145,6 +152,7 @@ final class AppModel: ObservableObject {
     @Published private(set) var actionLoadError: ActionStoreError? = nil
     /// Prevents shutdown or mutation persistence from replacing a recoverable action audit.
     private(set) var actionLogPersistenceBlocked = false
+    @Published private(set) var continuityBootstrapState: ContinuityBootstrapState = .loading
     @Published var selectedTab: RailTab = .work
     @Published var messages: [ChatMessage] = []
     @Published var draft: String = ""
@@ -235,14 +243,17 @@ final class AppModel: ObservableObject {
 
     init(
         credentialsSaver: ((AppModel) throws -> Void)? = nil,
-        workGraph: WorkGraphService = WorkGraphService(),
+        workGraph: WorkGraphService? = nil,
         credentialsDefaults: UserDefaults = .standard,
         credentialsKeychain: KeychainStoreProtocol = KeychainStore.shared,
-        actionPipeline: ActionPipeline = ActionPipeline()
+        actionPipeline: ActionPipeline? = nil,
+        continuityService: ContinuityService? = nil,
+        continuityInitializationError: String? = nil
     ) {
         self.credentialsDefaults = credentialsDefaults
         self.credentialsKeychain = credentialsKeychain
-        self.actions = actionPipeline
+        self.continuityService = continuityService
+        self.actions = actionPipeline ?? ActionPipeline(continuityService: continuityService)
         self.credentialsSaver = credentialsSaver ?? { model in
             try CredentialsStore.save(
                 from: model,
@@ -250,8 +261,11 @@ final class AppModel: ObservableObject {
                 keychain: credentialsKeychain
             )
         }
-        self.workGraph = workGraph
+        self.workGraph = workGraph ?? WorkGraphService(continuityService: continuityService)
         sessionID = CredentialsStore.ensureSessionID(defaults: credentialsDefaults)
+        if let continuityInitializationError {
+            continuityBootstrapState = .failed(continuityInitializationError)
+        }
     }
 
     var hasAnyIdentity: Bool {
@@ -316,6 +330,66 @@ final class AppModel: ObservableObject {
         if let objID = activeObjectiveID, !failedCollections.contains(.sessions) {
             workGraph.linkSessionToObjective(on: self, objectiveID: objID)
         }
+        continuityBootstrapState = .ready
+    }
+
+    /// Live startup path. The legacy synchronous loader remains available to
+    /// compatibility tests and recovery tools, but the app uses SQLite after
+    /// the one-time import completes.
+    func loadPersistedContinuity() async {
+        credentialsLoadError = CredentialsStore.loadInto(
+            self,
+            defaults: credentialsDefaults,
+            keychain: credentialsKeychain
+        )
+        if credentialsLoadError != nil {
+            settingsFlash = "Couldn’t load keys from Keychain"
+        }
+
+        guard let continuityService else {
+            if case .failed = continuityBootstrapState { return }
+            loadPersisted()
+            return
+        }
+
+        do {
+            let loaded = try await continuityService.bootstrap()
+            objectives = loaded.objectives
+            sessions = loaded.sessions
+            actionLog = loaded.actions
+            actionLoadError = nil
+            actionLogPersistenceBlocked = false
+            localStateLoadError = nil
+            localStatePersistenceBlocked = false
+
+            let persistedActiveID = credentialsDefaults.string(forKey: workGraph.activeObjectiveKey)
+            if let persistedActiveID,
+               let objective = objectives.first(where: { $0.id == persistedActiveID }),
+               objective.status != .completed,
+               objective.status != .abandoned {
+                activeObjectiveID = persistedActiveID
+            } else {
+                activeObjectiveID = objectives.first {
+                    $0.status != .completed && $0.status != .abandoned
+                }?.id
+                if let activeObjectiveID {
+                    credentialsDefaults.set(activeObjectiveID, forKey: workGraph.activeObjectiveKey)
+                } else {
+                    credentialsDefaults.removeObject(forKey: workGraph.activeObjectiveKey)
+                }
+            }
+
+            if let activeObjectiveID {
+                workGraph.linkSessionToObjective(on: self, objectiveID: activeObjectiveID, persist: false)
+            }
+            continuityBootstrapState = .ready
+        } catch {
+            localStatePersistenceBlocked = true
+            actionLogPersistenceBlocked = true
+            continuityBootstrapState = .failed(error.localizedDescription)
+            settingsFlash = "Couldn’t load local continuity history"
+            actionFeedback = "Continuity history needs recovery: \(error.localizedDescription)"
+        }
     }
 
     @discardableResult
@@ -330,6 +404,26 @@ final class AppModel: ObservableObject {
 
     func clearLocalStatePersistenceError() {
         localStateLoadError = nil
+    }
+
+    func surfaceContinuityPersistenceFailure(_ error: Error) {
+        localStatePersistenceBlocked = true
+        actionLogPersistenceBlocked = true
+        continuityBootstrapState = .failed(error.localizedDescription)
+        actionFeedback = "Couldn’t save local continuity history: \(error.localizedDescription)"
+    }
+
+    func flushContinuityWrites() async {
+        await continuityService?.flush()
+    }
+
+    func persistEngineRun(_ run: EngineRun) {
+        guard let continuityService else { return }
+        continuityService.enqueueEngineRun(run) { [weak self] error in
+            DispatchQueue.main.async {
+                self?.surfaceContinuityPersistenceFailure(error)
+            }
+        }
     }
 
     func persistActionAudit() {

@@ -30,7 +30,7 @@ enum ContinuityStoreError: Error, LocalizedError, Equatable {
         case let .transactionFailed(message):
             return "Continuity transaction failed: \(message)"
         case let .unsupportedSchema(version):
-            return "Continuity history schema \(version) is newer than this app."
+            return "Continuity history schema \(version) is not supported by this app."
         }
     }
 }
@@ -41,9 +41,11 @@ protocol ContinuityStore: Sendable {
     func events(objectiveID: String) async throws -> [ContinuityEvent]
     func contextSnapshots(objectiveID: String?) async throws -> [ContextSnapshot]
     func engineRuns(objectiveID: String?) async throws -> [EngineRun]
+    func actions(objectiveID: String?) async throws -> [ConduitAction]
     func approvals(objectiveID: String?) async throws -> [ApprovalRecord]
     func actionEvidence(objectiveID: String?) async throws -> [ActionEvidence]
     func sessionSummaries(objectiveID: String?) async throws -> [SessionSummary]
+    func metadataValue(for key: String) async throws -> String?
     func integrityCheck() async throws
     func compact(now: Date) async throws
     func deleteObjective(id: String) async throws
@@ -94,6 +96,16 @@ final class ContinuityStoreTransaction {
         try writer.insert(run)
     }
 
+    func upsert(_ run: EngineRun) throws {
+        try requireOpen()
+        try writer.upsert(run)
+    }
+
+    func upsert(_ action: ConduitAction) throws {
+        try requireOpen()
+        try writer.upsert(action)
+    }
+
     func insert(_ approval: ApprovalRecord) throws {
         try requireOpen()
         try writer.insert(approval)
@@ -112,5 +124,10 @@ final class ContinuityStoreTransaction {
     func deleteObjective(id: String) throws {
         try requireOpen()
         try writer.deleteObjective(id: id)
+    }
+
+    func setMetadataValue(_ value: String, for key: String) throws {
+        try requireOpen()
+        try writer.setMetadataValue(value, for: key)
     }
 }
