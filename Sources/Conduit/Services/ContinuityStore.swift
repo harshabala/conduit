@@ -52,40 +52,65 @@ protocol ContinuityStore: Sendable {
 
 final class ContinuityStoreTransaction {
     fileprivate let writer: SQLiteContinuityWriter
+    private let lock = NSLock()
+    private var closed = false
 
     init(writer: SQLiteContinuityWriter) {
         self.writer = writer
     }
 
+    func close() {
+        lock.lock()
+        closed = true
+        lock.unlock()
+        writer.invalidate()
+    }
+
+    private func requireOpen() throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !closed else {
+            throw ContinuityStoreError.transactionFailed(message: "Transaction is no longer active")
+        }
+    }
+
     func upsert(_ objective: Objective) throws {
+        try requireOpen()
         try writer.upsert(objective)
     }
 
     func insert(_ event: ContinuityEvent) throws {
+        try requireOpen()
         try writer.insert(event)
     }
 
     func insert(_ snapshot: ContextSnapshot) throws {
+        try requireOpen()
         try writer.insert(snapshot)
     }
 
     func insert(_ run: EngineRun) throws {
+        try requireOpen()
         try writer.insert(run)
     }
 
     func insert(_ approval: ApprovalRecord) throws {
+        try requireOpen()
         try writer.insert(approval)
     }
 
     func insert(_ evidence: ActionEvidence) throws {
+        try requireOpen()
         try writer.insert(evidence)
     }
 
     func upsert(_ summary: SessionSummary) throws {
+        try requireOpen()
         try writer.upsert(summary)
     }
 
     func deleteObjective(id: String) throws {
+        try requireOpen()
         try writer.deleteObjective(id: id)
     }
 }

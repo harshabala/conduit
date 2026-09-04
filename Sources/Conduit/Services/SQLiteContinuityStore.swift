@@ -63,11 +63,14 @@ actor SQLiteContinuityStore: ContinuityStore {
     func transaction(_ body: (ContinuityStoreTransaction) throws -> Void) throws {
         guard let database else { throw ContinuityStoreError.transactionFailed(message: "Database is closed") }
         try Self.execute(database, sql: "BEGIN IMMEDIATE TRANSACTION")
+        let writer = SQLiteContinuityWriter(database: database, encoder: encoder)
+        let transaction = ContinuityStoreTransaction(writer: writer)
         do {
-            let writer = SQLiteContinuityWriter(database: database, encoder: encoder)
-            try body(ContinuityStoreTransaction(writer: writer))
+            try body(transaction)
+            transaction.close()
             try Self.execute(database, sql: "COMMIT TRANSACTION")
         } catch {
+            transaction.close()
             try? Self.execute(database, sql: "ROLLBACK TRANSACTION")
             throw error
         }
@@ -122,7 +125,7 @@ actor SQLiteContinuityStore: ContinuityStore {
             let runCutoff = metadataCutoff
             try Self.execute(
                 database,
-                sql: "DELETE FROM continuity_records WHERE kind = ? AND created_at < ? AND instr(CAST(payload_json AS TEXT), '\"pinned\":true') = 0"
+                sql: "DELETE FROM continuity_records WHERE kind = ? AND created_at < ? AND instr(CAST(payload_json AS TEXT), '\"pinned\":true') = 0 AND instr(CAST(payload_json AS TEXT), '\"sensitivity\":\"metadata_only\"') > 0"
             ) { statement in
                 try Self.bind(ContinuityRecordKind.contextSnapshot.rawValue, at: 1, to: statement)
                 try Self.bind(metadataCutoff, at: 2, to: statement)
@@ -145,7 +148,7 @@ actor SQLiteContinuityStore: ContinuityStore {
             // JSON predicate keeps the schema generic while preserving typed reads.
             try Self.execute(
                 database,
-                sql: "DELETE FROM continuity_records WHERE kind = ? AND created_at < ? AND instr(CAST(payload_json AS TEXT), '\"pinned\":true') = 0"
+                sql: "DELETE FROM continuity_records WHERE kind = ? AND created_at < ? AND instr(CAST(payload_json AS TEXT), '\"pinned\":true') = 0 AND instr(CAST(payload_json AS TEXT), '\"sensitivity\":\"user_approved_snippet\"') > 0"
             ) { statement in
                 try Self.bind(ContinuityRecordKind.contextSnapshot.rawValue, at: 1, to: statement)
                 try Self.bind(snippetCutoff, at: 2, to: statement)
@@ -163,7 +166,15 @@ actor SQLiteContinuityStore: ContinuityStore {
 
     func deleteAllLocalHistory() throws {
         guard let database else { throw ContinuityStoreError.transactionFailed(message: "Database is closed") }
-        try Self.execute(database, sql: "DELETE FROM continuity_records")
+        try Self.execute(database, sql: "BEGIN IMMEDIATE TRANSACTION")
+        do {
+            try Self.execute(database, sql: "DELETE FROM continuity_records")
+            try Self.execute(database, sql: "COMMIT TRANSACTION")
+        } catch {
+            try? Self.execute(database, sql: "ROLLBACK TRANSACTION")
+            throw error
+        }
+        try Self.execute(database, sql: "PRAGMA wal_checkpoint(TRUNCATE)")
     }
 
     private func decodeRecords<T: Decodable>(
@@ -215,7 +226,7 @@ actor SQLiteContinuityStore: ContinuityStore {
         do {
             try execute(database, sql: "CREATE TABLE IF NOT EXISTS schema_meta(version INTEGER NOT NULL)")
             let version = try schemaVersion(database)
-            if let version, version > currentSchemaVersion {
+            if let version, version < 0 || version > currentSchemaVersion {
                 throw ContinuityStoreError.unsupportedSchema(version: Int(version))
             }
             try execute(
@@ -237,6 +248,10 @@ actor SQLiteContinuityStore: ContinuityStore {
             )
             if version == nil {
                 try execute(database, sql: "INSERT INTO schema_meta(version) VALUES (?)") { statement in
+                    try bind(Int32(currentSchemaVersion), at: 1, to: statement)
+                }
+            } else if let version, version < currentSchemaVersion {
+                try execute(database, sql: "UPDATE schema_meta SET version = ?") { statement in
                     try bind(Int32(currentSchemaVersion), at: 1, to: statement)
                 }
             }
@@ -266,7 +281,10 @@ actor SQLiteContinuityStore: ContinuityStore {
         let statement = try prepare(database, sql: sql)
         defer { sqlite3_finalize(statement) }
         try bind?(statement)
-        let result = sqlite3_step(statement)
+        var result = sqlite3_step(statement)
+        while result == SQLITE_ROW {
+            result = sqlite3_step(statement)
+        }
         guard result == SQLITE_DONE else { throw stepError(database, sql: sql, code: result) }
     }
 
@@ -311,57 +329,94 @@ actor SQLiteContinuityStore: ContinuityStore {
 final class SQLiteContinuityWriter {
     private let database: OpaquePointer
     private let encoder: JSONEncoder
+    private let lifecycleLock = NSLock()
+    private var active = true
 
     init(database: OpaquePointer, encoder: JSONEncoder) {
         self.database = database
         self.encoder = encoder
     }
 
+    func invalidate() {
+        lifecycleLock.lock()
+        active = false
+        lifecycleLock.unlock()
+    }
+
+    private func withActive<T>(_ operation: () throws -> T) throws -> T {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        guard active else {
+            throw ContinuityStoreError.transactionFailed(message: "Transaction is no longer active")
+        }
+        return try operation()
+    }
+
     func upsert(_ objective: Objective) throws {
-        try write(
-            kind: .objective,
-            id: objective.id,
-            objectiveID: nil,
-            createdAt: objective.updatedAt,
-            payload: objective
-        )
+        try withActive {
+            try write(
+                kind: .objective,
+                id: objective.id,
+                objectiveID: nil,
+                createdAt: objective.updatedAt,
+                payload: objective,
+                upsert: true
+            )
+        }
     }
 
     func insert(_ event: ContinuityEvent) throws {
-        try validateObjective(event.objectiveID)
-        try write(kind: .continuityEvent, id: event.id.uuidString, objectiveID: event.objectiveID, createdAt: event.timestamp, payload: event)
+        try withActive {
+            try validateObjective(event.objectiveID)
+            try write(kind: .continuityEvent, id: event.id.uuidString, objectiveID: event.objectiveID, createdAt: event.timestamp, payload: event)
+        }
     }
 
     func insert(_ snapshot: ContextSnapshot) throws {
-        if let objectiveID = snapshot.objectiveID { try validateObjective(objectiveID) }
-        try write(kind: .contextSnapshot, id: snapshot.id.uuidString, objectiveID: snapshot.objectiveID, createdAt: snapshot.capturedAt, payload: snapshot)
+        try withActive {
+            guard snapshot.sensitivity != .metadataOnly || snapshot.snippet == nil else {
+                throw ContinuityStoreError.transactionFailed(message: "Metadata-only context cannot include a snippet")
+            }
+            if let objectiveID = snapshot.objectiveID { try validateObjective(objectiveID) }
+            try write(kind: .contextSnapshot, id: snapshot.id.uuidString, objectiveID: snapshot.objectiveID, createdAt: snapshot.capturedAt, payload: snapshot)
+        }
     }
 
     func insert(_ run: EngineRun) throws {
-        if let objectiveID = run.objectiveID { try validateObjective(objectiveID) }
-        try write(kind: .engineRun, id: run.id.uuidString, objectiveID: run.objectiveID, createdAt: run.startedAt, payload: run)
+        try withActive {
+            if let objectiveID = run.objectiveID { try validateObjective(objectiveID) }
+            try write(kind: .engineRun, id: run.id.uuidString, objectiveID: run.objectiveID, createdAt: run.startedAt, payload: run)
+        }
     }
 
     func insert(_ approval: ApprovalRecord) throws {
-        if let objectiveID = approval.objectiveID { try validateObjective(objectiveID) }
-        try write(kind: .approvalRecord, id: approval.id.uuidString, objectiveID: approval.objectiveID, createdAt: approval.requestedAt, payload: approval)
+        try withActive {
+            if let objectiveID = approval.objectiveID { try validateObjective(objectiveID) }
+            try write(kind: .approvalRecord, id: approval.id.uuidString, objectiveID: approval.objectiveID, createdAt: approval.requestedAt, payload: approval)
+        }
     }
 
     func insert(_ evidence: ActionEvidence) throws {
-        if let objectiveID = evidence.objectiveID { try validateObjective(objectiveID) }
-        try write(kind: .actionEvidence, id: evidence.id.uuidString, objectiveID: evidence.objectiveID, createdAt: evidence.recordedAt, payload: evidence)
+        try withActive {
+            if let objectiveID = evidence.objectiveID { try validateObjective(objectiveID) }
+            try write(kind: .actionEvidence, id: evidence.id.uuidString, objectiveID: evidence.objectiveID, createdAt: evidence.recordedAt, payload: evidence)
+        }
     }
 
     func upsert(_ summary: SessionSummary) throws {
-        try validateObjective(summary.objectiveID)
-        try write(kind: .sessionSummary, id: summary.id, objectiveID: summary.objectiveID, createdAt: summary.startedAt, payload: summary)
+        try withActive {
+            try validateObjective(summary.objectiveID)
+            try write(kind: .sessionSummary, id: summary.id, objectiveID: summary.objectiveID, createdAt: summary.startedAt, payload: summary, upsert: true)
+        }
     }
 
     func deleteObjective(id: String) throws {
-        try SQLiteContinuityStore.execute(database, sql: "DELETE FROM continuity_records WHERE objective_id = ? OR (kind = ? AND id = ?)") { statement in
-            try SQLiteContinuityStore.bind(id, at: 1, to: statement)
-            try SQLiteContinuityStore.bind(ContinuityRecordKind.objective.rawValue, at: 2, to: statement)
-            try SQLiteContinuityStore.bind(id, at: 3, to: statement)
+        try withActive {
+            try SQLiteContinuityStore.execute(database, sql: "DELETE FROM continuity_records WHERE objective_id = ? OR (kind = ? AND id = ?)") { statement in
+                try SQLiteContinuityStore.bind(id, at: 1, to: statement)
+                try SQLiteContinuityStore.bind(ContinuityRecordKind.objective.rawValue, at: 2, to: statement)
+                try SQLiteContinuityStore.bind(id, at: 3, to: statement)
+            }
         }
     }
 
@@ -371,6 +426,9 @@ final class SQLiteContinuityWriter {
         try SQLiteContinuityStore.bind(ContinuityRecordKind.objective.rawValue, at: 1, to: statement)
         try SQLiteContinuityStore.bind(id, at: 2, to: statement)
         let result = sqlite3_step(statement)
+        guard result == SQLITE_ROW || result == SQLITE_DONE else {
+            throw SQLiteContinuityStore.stepError(database, sql: "SELECT objective", code: result)
+        }
         guard result == SQLITE_ROW else {
             throw ContinuityStoreError.transactionFailed(message: "Objective \(id) does not exist")
         }
@@ -381,7 +439,8 @@ final class SQLiteContinuityWriter {
         id: String,
         objectiveID: String?,
         createdAt: Date,
-        payload: T
+        payload: T,
+        upsert: Bool = false
     ) throws {
         let data: Data
         do {
@@ -392,7 +451,12 @@ final class SQLiteContinuityWriter {
         guard let json = String(data: data, encoding: .utf8) else {
             throw ContinuityStoreError.transactionFailed(message: "Couldn’t represent \(kind.rawValue)/\(id) as UTF-8")
         }
-        let sql = "INSERT INTO continuity_records(kind, id, objective_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET objective_id = excluded.objective_id, created_at = excluded.created_at, payload_json = excluded.payload_json"
+        let sql: String
+        if upsert {
+            sql = "INSERT INTO continuity_records(kind, id, objective_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(kind, id) DO UPDATE SET objective_id = excluded.objective_id, created_at = excluded.created_at, payload_json = excluded.payload_json"
+        } else {
+            sql = "INSERT INTO continuity_records(kind, id, objective_id, created_at, payload_json) VALUES (?, ?, ?, ?, ?)"
+        }
         let statement = try SQLiteContinuityStore.prepare(database, sql: sql)
         defer { sqlite3_finalize(statement) }
         try SQLiteContinuityStore.bind(kind.rawValue, at: 1, to: statement)

@@ -75,6 +75,7 @@ struct ContextSnapshot: Codable, Identifiable, Equatable, Sendable {
     let appName: String?
     let normalizedWindowTitle: String?
     let snippet: String?
+    let expiresAt: Date
     let pinned: Bool
 
     init(
@@ -87,6 +88,7 @@ struct ContextSnapshot: Codable, Identifiable, Equatable, Sendable {
         appName: String? = nil,
         normalizedWindowTitle: String? = nil,
         snippet: String? = nil,
+        expiresAt: Date? = nil,
         pinned: Bool = false
     ) {
         self.id = id
@@ -98,7 +100,37 @@ struct ContextSnapshot: Codable, Identifiable, Equatable, Sendable {
         self.appName = appName
         self.normalizedWindowTitle = normalizedWindowTitle
         self.snippet = snippet
+        self.expiresAt = expiresAt ?? Self.defaultExpiration(capturedAt: capturedAt, sensitivity: sensitivity)
         self.pinned = pinned
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, objectiveID, capturedAt, source, sensitivity
+        case appBundleID, appName, normalizedWindowTitle, snippet, expiresAt, pinned
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            id: try values.decode(UUID.self, forKey: .id),
+            objectiveID: try values.decodeIfPresent(String.self, forKey: .objectiveID),
+            capturedAt: try values.decode(Date.self, forKey: .capturedAt),
+            source: try values.decode(ContinuitySource.self, forKey: .source),
+            sensitivity: try values.decode(ContextSensitivity.self, forKey: .sensitivity),
+            appBundleID: try values.decodeIfPresent(String.self, forKey: .appBundleID),
+            appName: try values.decodeIfPresent(String.self, forKey: .appName),
+            normalizedWindowTitle: try values.decodeIfPresent(String.self, forKey: .normalizedWindowTitle),
+            snippet: try values.decodeIfPresent(String.self, forKey: .snippet),
+            expiresAt: try values.decodeIfPresent(Date.self, forKey: .expiresAt),
+            pinned: try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        )
+    }
+
+    private static func defaultExpiration(capturedAt: Date, sensitivity: ContextSensitivity) -> Date {
+        let retention: TimeInterval = sensitivity == .metadataOnly
+            ? 30 * 24 * 60 * 60
+            : 7 * 24 * 60 * 60
+        return capturedAt.addingTimeInterval(retention)
     }
 }
 
@@ -113,6 +145,20 @@ enum EngineRunRecordStatus: String, Codable, CaseIterable, Sendable {
     case failed
 }
 
+struct EngineRunCancellationResult: Codable, Equatable, Sendable {
+    let status: String
+    let confirmed: Bool
+    let retryable: Bool
+    let message: String
+
+    init(status: String, confirmed: Bool, retryable: Bool, message: String) {
+        self.status = status
+        self.confirmed = confirmed
+        self.retryable = retryable
+        self.message = message
+    }
+}
+
 struct EngineRun: Codable, Identifiable, Equatable, Sendable {
     let id: UUID
     let objectiveID: String?
@@ -123,6 +169,7 @@ struct EngineRun: Codable, Identifiable, Equatable, Sendable {
     let endedAt: Date?
     let contextDigest: String
     let failureMessage: String?
+    let cancellationResult: EngineRunCancellationResult?
 
     init(
         id: UUID = UUID(),
@@ -133,7 +180,8 @@ struct EngineRun: Codable, Identifiable, Equatable, Sendable {
         startedAt: Date = Date(),
         endedAt: Date? = nil,
         contextDigest: String,
-        failureMessage: String? = nil
+        failureMessage: String? = nil,
+        cancellationResult: EngineRunCancellationResult? = nil
     ) {
         self.id = id
         self.objectiveID = objectiveID
@@ -144,6 +192,7 @@ struct EngineRun: Codable, Identifiable, Equatable, Sendable {
         self.endedAt = endedAt
         self.contextDigest = contextDigest
         self.failureMessage = failureMessage
+        self.cancellationResult = cancellationResult
     }
 }
 

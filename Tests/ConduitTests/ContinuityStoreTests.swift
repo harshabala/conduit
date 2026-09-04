@@ -72,6 +72,90 @@ final class ContinuityStoreTests: XCTestCase {
         XCTAssertTrue(events.isEmpty)
     }
 
+    func testTransactionCannotWriteAfterItsClosureReturns() async throws {
+        let store = try SQLiteContinuityStore(url: try temporaryDatabaseURL())
+        let objective = Objective.create(title: "Closed transaction")
+        var escapedTransaction: ContinuityStoreTransaction?
+
+        try await store.transaction { transaction in
+            escapedTransaction = transaction
+            try transaction.upsert(objective)
+        }
+
+        let transaction = try XCTUnwrap(escapedTransaction)
+        XCTAssertThrowsError(try transaction.upsert(objective)) { error in
+            XCTAssertEqual(
+                error as? ContinuityStoreError,
+                .transactionFailed(message: "Transaction is no longer active")
+            )
+        }
+        let objectives = try await store.objectives()
+        XCTAssertEqual(objectives, [objective])
+    }
+
+    func testInsertDoesNotOverwriteAnExistingRecord() async throws {
+        let store = try SQLiteContinuityStore(url: try temporaryDatabaseURL())
+        let objective = Objective.create(title: "Append-only events")
+        let eventID = UUID()
+        let first = ContinuityEvent(
+            id: eventID,
+            objectiveID: objective.id,
+            kind: .objectiveCreated,
+            source: .system,
+            summary: "First event"
+        )
+        let duplicate = ContinuityEvent(
+            id: eventID,
+            objectiveID: objective.id,
+            kind: .objectiveUpdated,
+            source: .user,
+            summary: "Should not replace the first event"
+        )
+
+        try await store.transaction { transaction in
+            try transaction.upsert(objective)
+            try transaction.insert(first)
+        }
+
+        do {
+            try await store.transaction { transaction in
+                try transaction.insert(duplicate)
+            }
+            XCTFail("A duplicate event should fail instead of overwriting")
+        } catch {
+            XCTAssertTrue(error is ContinuityStoreError)
+        }
+
+        let events = try await store.events(objectiveID: objective.id)
+        XCTAssertEqual(events, [first])
+    }
+
+    func testMetadataOnlySnapshotCannotPersistSnippet() async throws {
+        let store = try SQLiteContinuityStore(url: try temporaryDatabaseURL())
+        let snapshot = ContextSnapshot(
+            objectiveID: nil,
+            source: .focusSensor,
+            sensitivity: .metadataOnly,
+            appName: "Mail",
+            snippet: "This must never be persisted"
+        )
+
+        do {
+            try await store.transaction { transaction in
+                try transaction.insert(snapshot)
+            }
+            XCTFail("Metadata-only context should reject snippets")
+        } catch {
+            XCTAssertEqual(
+                error as? ContinuityStoreError,
+                .transactionFailed(message: "Metadata-only context cannot include a snippet")
+            )
+        }
+
+        let snapshots = try await store.contextSnapshots(objectiveID: nil)
+        XCTAssertTrue(snapshots.isEmpty)
+    }
+
     func testObjectiveDeletionRemovesOwnedRecordsButKeepsOtherObjectives() async throws {
         let store = try SQLiteContinuityStore(url: try temporaryDatabaseURL())
         let first = Objective.create(title: "First")
@@ -160,6 +244,15 @@ final class ContinuityStoreTests: XCTestCase {
                 ContextSnapshot(
                     objectiveID: objective.id,
                     capturedAt: eightDaysAgo,
+                    source: .focusSensor,
+                    sensitivity: .metadataOnly,
+                    appName: "Recent metadata"
+                )
+            )
+            try transaction.insert(
+                ContextSnapshot(
+                    objectiveID: objective.id,
+                    capturedAt: eightDaysAgo,
                     source: .user,
                     sensitivity: .userApprovedSnippet,
                     snippet: "Pinned snippet",
@@ -171,8 +264,33 @@ final class ContinuityStoreTests: XCTestCase {
         try await store.compact(now: now)
 
         let snapshots = try await store.contextSnapshots(objectiveID: objective.id)
-        XCTAssertEqual(snapshots.count, 1)
-        XCTAssertEqual(snapshots.first?.snippet, "Pinned snippet")
+        XCTAssertEqual(snapshots.count, 2)
+        XCTAssertTrue(snapshots.contains { $0.sensitivity == .metadataOnly && $0.appName == "Recent metadata" })
+        XCTAssertTrue(snapshots.contains { $0.pinned && $0.snippet == "Pinned snippet" })
+    }
+
+    func testEngineRunPersistsCancellationResult() async throws {
+        let store = try SQLiteContinuityStore(url: try temporaryDatabaseURL())
+        let run = EngineRun(
+            objectiveID: nil,
+            runID: UUID(),
+            engineID: "hermes",
+            status: .cancelling,
+            contextDigest: "digest",
+            cancellationResult: EngineRunCancellationResult(
+                status: "pending",
+                confirmed: false,
+                retryable: true,
+                message: "The provider stop is not yet confirmed."
+            )
+        )
+
+        try await store.transaction { transaction in
+            try transaction.insert(run)
+        }
+
+        let runs = try await store.engineRuns(objectiveID: nil)
+        XCTAssertEqual(runs, [run])
     }
 
     func testLegacyObjectiveDecodingUsesLastActiveAtWhenUpdatedAtIsMissing() throws {
