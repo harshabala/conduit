@@ -11,13 +11,18 @@ let package = Package(
         .library(name: "ConduitCore", targets: ["ConduitCore"])
     ],
     targets: [
+        .systemLibrary(
+            name: "CSQLite",
+            pkgConfig: "sqlite3",
+            providers: [.brew(["sqlite3"])]
+        ),
         .target(
             name: "ConduitCore",
             path: "Sources/ConduitCore"
         ),
         .executableTarget(
             name: "Conduit",
-            dependencies: ["ConduitCore"],
+            dependencies: ["ConduitCore", "CSQLite"],
             path: "Sources/Conduit",
             exclude: ["Resources"]
         ),

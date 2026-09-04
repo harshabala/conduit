@@ -33,12 +33,68 @@ struct Objective: Identifiable, Codable, Equatable {
     var status: ObjectiveStatus
     var createdAt: Date
     var lastActiveAt: Date
+    var updatedAt: Date
     var relatedPeople: [String]
     var relatedApps: [String]
     var constraints: String
     var successCondition: String
     var plan: WorkPlan
     var sessionIDs: [String]
+
+    init(
+        id: String,
+        title: String,
+        desiredOutcome: String,
+        status: ObjectiveStatus,
+        createdAt: Date,
+        lastActiveAt: Date,
+        relatedPeople: [String],
+        relatedApps: [String],
+        constraints: String,
+        successCondition: String,
+        plan: WorkPlan,
+        sessionIDs: [String],
+        updatedAt: Date? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.desiredOutcome = desiredOutcome
+        self.status = status
+        self.createdAt = createdAt
+        self.lastActiveAt = lastActiveAt
+        self.updatedAt = updatedAt ?? lastActiveAt
+        self.relatedPeople = relatedPeople
+        self.relatedApps = relatedApps
+        self.constraints = constraints
+        self.successCondition = successCondition
+        self.plan = plan
+        self.sessionIDs = sessionIDs
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, desiredOutcome, status, createdAt, lastActiveAt, updatedAt
+        case relatedPeople, relatedApps, constraints, successCondition, plan, sessionIDs
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        let lastActiveAt = try values.decode(Date.self, forKey: .lastActiveAt)
+        self.init(
+            id: try values.decode(String.self, forKey: .id),
+            title: try values.decode(String.self, forKey: .title),
+            desiredOutcome: try values.decode(String.self, forKey: .desiredOutcome),
+            status: try values.decode(ObjectiveStatus.self, forKey: .status),
+            createdAt: try values.decode(Date.self, forKey: .createdAt),
+            lastActiveAt: lastActiveAt,
+            relatedPeople: try values.decode([String].self, forKey: .relatedPeople),
+            relatedApps: try values.decode([String].self, forKey: .relatedApps),
+            constraints: try values.decode(String.self, forKey: .constraints),
+            successCondition: try values.decode(String.self, forKey: .successCondition),
+            plan: try values.decode(WorkPlan.self, forKey: .plan),
+            sessionIDs: try values.decode([String].self, forKey: .sessionIDs),
+            updatedAt: try values.decodeIfPresent(Date.self, forKey: .updatedAt)
+        )
+    }
 
     static func create(title: String, outcome: String = "") -> Objective {
         let id = "obj_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(10))"
@@ -55,7 +111,8 @@ struct Objective: Identifiable, Codable, Equatable {
             constraints: "",
             successCondition: "",
             plan: WorkPlan.seedPlan(for: title),
-            sessionIDs: []
+            sessionIDs: [],
+            updatedAt: now
         )
     }
 }
