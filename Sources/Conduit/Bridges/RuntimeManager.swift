@@ -44,6 +44,13 @@ struct RuntimeLifecycleTransitionState: Equatable, Sendable {
 @MainActor
 final class RuntimeManager: ObservableObject {
     private static let maximumContextCharacters = 4_000
+    typealias EngineFactory = @MainActor (
+        String,
+        SidecarHTTPClient,
+        HermesRunCancellation?,
+        CredentialsDTO,
+        String?
+    ) -> any ExecutionEngine
 
     private struct PendingPrompt {
         let prompt: String
@@ -84,22 +91,41 @@ final class RuntimeManager: ObservableObject {
     /// Expected process identity from spawn; health must echo matching nonce.
     private var sidecarNonce: String = ""
     private var ownedPort: Int = 8742
+    private let engineFactory: EngineFactory
 
     /// Shared sidecar HTTP client (health, SSE chat, Super REST). Token/port set at start.
     var sidecarClient: SidecarHTTPClient { client }
 
-    /// A nonterminal cancellation remains owned by the runtime until a later
-    /// attempt can obtain confirmation. Advanced and Chat both project this
-    /// one retry affordance.
-    var canRetryActiveCancellation: Bool {
-        cancellationTask == nil
-            && activeEngine != nil
-            && appModel?.engineRunState == .cancelling
+    /// Identity of the engine that owns the currently active run.
+    var activeEngineID: String? { activeEngine?.id }
+
+    var hasActiveHermesCancellation: Bool {
+        guard activeEngineID == IdentityID.hermes.rawValue,
+              activeRunID != nil,
+              let state = appModel?.engineRunState else { return false }
+        return state == .cancelling || state == .failed
     }
 
-    init(port: Int = 8742) {
+    /// A nonterminal Hermes cancellation remains owned by the runtime until a
+    /// later attempt can obtain confirmation. Advanced and Chat project this
+    /// one retry affordance.
+    var canRetryActiveHermesCancellation: Bool {
+        cancellationTask == nil
+            && hasActiveHermesCancellation
+    }
+
+    init(port: Int = 8742, engineFactory: EngineFactory? = nil) {
         ownedPort = port
         client = SidecarHTTPClient(port: port)
+        self.engineFactory = engineFactory ?? { id, client, hermesCancellation, credentials, providerEngine in
+            SidecarExecutionEngine(
+                id: id,
+                client: client,
+                hermesCancellation: hermesCancellation,
+                credentials: credentials,
+                providerEngine: providerEngine
+            )
+        }
     }
 
     func attach(appModel: AppModel) {
@@ -529,7 +555,9 @@ final class RuntimeManager: ObservableObject {
             _ = owner.state.requestCancellation()
             hermesCancellationOwners[runID.uuidString] = owner
         }
-        guard let appModel, appModel.engineRunState != .cancelling else { return }
+        guard let appModel,
+              appModel.engineRunState != .cancelling,
+              appModel.engineRunState != .failed else { return }
         do {
             try appModel.consumeEngineEvent(.cancelling)
         } catch {
@@ -542,19 +570,21 @@ final class RuntimeManager: ObservableObject {
     func sendAdvancedPrompt(prompt: String, computerUse: Bool) -> Bool {
         guard let appModel, !appModel.isStreaming, activePrompt == nil else { return false }
 
-        let previousHermesSelection = appModel.useHermesEngine
-        let previousComputerUse = appModel.hermesComputerUse
-        appModel.useHermesEngine = true
-        appModel.hermesComputerUse = computerUse
-        appModel.draft = prompt
-        let sent = sendCurrentDraft(originTab: .superApp)
-        appModel.useHermesEngine = previousHermesSelection
-        appModel.hermesComputerUse = previousComputerUse
-        return sent
+        return sendCurrentDraft(
+            originTab: .superApp,
+            promptOverride: prompt,
+            identityOverride: .hermes,
+            computerUseOverride: computerUse
+        )
     }
 
     @discardableResult
-    func sendCurrentDraft(originTab: RailTab = .chat) -> Bool {
+    func sendCurrentDraft(
+        originTab: RailTab = .chat,
+        promptOverride: String? = nil,
+        identityOverride: IdentityID? = nil,
+        computerUseOverride: Bool? = nil
+    ) -> Bool {
         guard let appModel else { return false }
 
         // Stop while streaming
@@ -564,23 +594,28 @@ final class RuntimeManager: ObservableObject {
         }
         guard activePrompt == nil else { return false }
 
-        let text = appModel.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (promptOverride ?? appModel.draft)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
 
-        let usingHermes = appModel.effectiveIdentity == .hermes
+        let identity = identityOverride ?? appModel.effectiveIdentity
+        let usingHermes = identity == .hermes
         if usingHermes, !hermesCancellationOwners.isEmpty {
             appModel.actionFeedback = "Previous agent cleanup is not confirmed. Restart the runtime before retrying."
             return false
         }
-        if !appModel.canChat {
+        let canUseEngine = usingHermes
+            ? appModel.hermesReadiness.isUsable
+            : appModel.identityConfigured(identity)
+        if !canUseEngine {
             // Config gap is UX, not runtime failure — keep StatusDot out of Error (Chat empty state also nudges Settings).
-            appModel.actionFeedback = "Configure \(appModel.effectiveIdentity.displayName) in Settings"
+            appModel.actionFeedback = "Configure \(identity.displayName) in Settings"
             appModel.selectedTab = .settings
             return false
         }
 
         // Computer-use requires pending R3 approval (shared preflight)
-        let wantCU = usingHermes && appModel.hermesComputerUse
+        let wantCU = usingHermes && (computerUseOverride ?? appModel.hermesComputerUse)
         if !appModel.requireComputerUseApprovalIfNeeded(
             wantCU: wantCU,
             promptPreview: text,
@@ -627,7 +662,9 @@ final class RuntimeManager: ObservableObject {
         let approvalDigest = wantCU ? appModel.computerUseApprovedPromptHash : nil
 
         retryPrompt = nil
-        appModel.draft = ""
+        if promptOverride == nil {
+            appModel.draft = ""
+        }
         streamAttempt &+= 1
         let streamAttempt = streamAttempt
         let runID = UUID()
@@ -669,7 +706,7 @@ final class RuntimeManager: ObservableObject {
             )
         }
 
-        let identityId = appModel.effectiveIdentity.rawValue
+        let identityId = identity.rawValue
         let omitKeys = usingHermes
         let credentials = CredentialsDTO(
             openaiApiKey: omitKeys || appModel.openaiAPIKey.isEmpty ? nil : appModel.openaiAPIKey,
@@ -698,12 +735,12 @@ final class RuntimeManager: ObservableObject {
             }
         }
         activeHermesRunID = hermesRunID
-        let engine = SidecarExecutionEngine(
-            id: usingHermes ? "hermes" : identityId,
-            client: client,
-            hermesCancellation: cancellation,
-            credentials: credentials,
-            providerEngine: usingHermes ? "hermes" : nil
+        let engine = engineFactory(
+            usingHermes ? "hermes" : identityId,
+            client,
+            cancellation,
+            credentials,
+            usingHermes ? "hermes" : nil
         )
         activeEngine = engine
         activeRunID = runID
@@ -766,14 +803,30 @@ final class RuntimeManager: ObservableObject {
         }
 
         if let event = SidecarExecutionEngine.cancelledEvent(for: result) {
+            if appModel.engineRunState == .failed, activeHermesRunID != nil {
+                clearHermesCancellation(runID: activeHermesRunID)
+                activePrompt = nil
+                activeEngine = nil
+                activeRunID = nil
+                appModel.actionFeedback = result.message ?? "Agent stopped"
+                return
+            }
             handle(event: event, assistantID: activePrompt?.assistantMessageID ?? UUID())
             appModel.actionFeedback = result.message ?? "Agent stopped"
             return
         }
 
         let message = result.message ?? "Agent stop is not confirmed."
-        appModel.statusDetail = "\(message) Press Stop again to retry."
-        appModel.actionFeedback = appModel.statusDetail
+        if result.retryable {
+            appModel.statusDetail = "\(message) Press Stop again to retry."
+            appModel.actionFeedback = appModel.statusDetail
+        } else {
+            handle(
+                event: .failed(.interrupted),
+                assistantID: activePrompt?.assistantMessageID ?? UUID()
+            )
+            appModel.actionFeedback = message
+        }
     }
 
     private func clearHermesCancellation(runID: String?) {
@@ -814,7 +867,13 @@ final class RuntimeManager: ObservableObject {
                appModel.messages[idx].content.isEmpty {
                 appModel.messages[idx].content = "Error: \(failure.message)"
             }
-            preservePromptForRetry(on: appModel)
+            let needsHermesCleanup = activeHermesRunID != nil
+                && activeRunID != nil
+                && activeEngine != nil
+            preservePromptForRetry(
+                on: appModel,
+                clearActivePrompt: !needsHermesCleanup
+            )
             cancellationTask = nil
             if let runID = activeRunID,
                let engine = activeEngine,
@@ -859,8 +918,10 @@ final class RuntimeManager: ObservableObject {
             self.cancellationTask = nil
             if result.isConfirmed {
                 self.clearHermesCancellation(runID: hermesRunID)
+                self.activePrompt = nil
                 self.activeEngine = nil
                 self.activeRunID = nil
+                self.appModel?.actionFeedback = result.message ?? "Agent stopped"
             } else {
                 self.appModel?.actionFeedback = result.message
                     ?? "Agent cleanup is not confirmed; restart the runtime before retrying."
@@ -868,7 +929,10 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    private func preservePromptForRetry(on appModel: AppModel) {
+    private func preservePromptForRetry(
+        on appModel: AppModel,
+        clearActivePrompt: Bool = true
+    ) {
         guard let pending = activePrompt else { return }
         retryPrompt = pending
         appModel.draft = pending.prompt
@@ -876,7 +940,9 @@ final class RuntimeManager: ObservableObject {
             prompt: pending.prompt,
             contextDigest: pending.contextDigest
         )
-        activePrompt = nil
+        if clearActivePrompt {
+            activePrompt = nil
+        }
     }
 
     static func boundedContext(_ context: String?) -> String? {

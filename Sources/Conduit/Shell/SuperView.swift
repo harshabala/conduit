@@ -22,18 +22,20 @@ final class SuperPanelModel: ObservableObject {
     @Published var log: String = ""
     @Published var computerUsePrompt: String = "Describe the focused window and suggest the next work step."
     private weak var appModel: AppModel?
+    private weak var runtime: RuntimeManager?
 
     var busy: Bool { operation != .idle || appModel?.engineRunState.isActive == true }
     var isHermesRunning: Bool {
-        guard let state = appModel?.engineRunState else { return false }
+        guard runtime?.activeEngineID == IdentityID.hermes.rawValue,
+              let state = appModel?.engineRunState else { return false }
         return state.isActive && state != .cancelling
     }
-    var isHermesCancelling: Bool { appModel?.engineRunState == .cancelling }
     var isRefreshing: Bool { operation == .refreshing }
     var isInstallingCUA: Bool { operation == .installingCUA }
 
-    func bind(appModel: AppModel) {
+    func bind(appModel: AppModel, runtime: RuntimeManager) {
         self.appModel = appModel
+        self.runtime = runtime
     }
 
     /// Super REST uses RuntimeManager's already-authenticated `sidecarClient`.
@@ -171,7 +173,7 @@ struct SuperView: View {
         }
         .background(ConduitTheme.bg)
         .task {
-            panel.bind(appModel: appModel)
+            panel.bind(appModel: appModel, runtime: runtime)
             await panel.refresh(client: runtime.sidecarClient, appModel: appModel)
         }
     }
@@ -271,16 +273,18 @@ struct SuperView: View {
 
                 ConduitField(title: "Prompt", text: $panel.computerUsePrompt)
 
+                let hermesCleanupPending = runtime.hasActiveHermesCancellation
                 ConduitPrimaryButton(
-                    title: panel.isHermesCancelling
-                        ? (runtime.canRetryActiveCancellation ? "Retry stop" : "Stopping agent…")
+                    title: hermesCleanupPending
+                        ? (runtime.canRetryActiveHermesCancellation ? "Retry stop" : "Stopping agent…")
                         : (panel.isHermesRunning ? "Stop agent" : "Run agent once"),
                     isEnabled: panel.hermesOK
-                        && (panel.operation == .idle
-                            || panel.isHermesRunning
-                            || runtime.canRetryActiveCancellation)
+                        && panel.operation == .idle
+                        && (panel.isHermesRunning
+                            || hermesCleanupPending
+                            || !appModel.engineRunState.isActive)
                 ) {
-                    if panel.isHermesRunning || panel.isHermesCancelling {
+                    if panel.isHermesRunning || hermesCleanupPending {
                         panel.cancelHermesRun(runtime: runtime)
                     } else {
                         panel.runHermes(

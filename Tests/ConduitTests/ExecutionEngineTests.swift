@@ -231,10 +231,31 @@ final class ExecutionEngineTests: XCTestCase {
         let result = await engine.cancel(runID: request.runID)
         let events = await streamTask.value
 
-        XCTAssertEqual(result.status, .pending)
-        XCTAssertTrue(result.retryable)
+        XCTAssertEqual(result.status, .terminationFailed)
+        XCTAssertFalse(result.retryable)
         XCTAssertFalse(events.contains { $0.isTerminal && $0 != .failed(.interrupted) })
         XCTAssertNil(SidecarExecutionEngine.cancelledEvent(for: result))
+    }
+
+    func testGenericCancellationAfterLocalEOFIsNotReportedAsAlreadyExited() async {
+        let engine = makeEngine { _, _ in }
+        let request = makeRequest()
+
+        _ = await collect(engine.start(request))
+        let result = await engine.cancel(runID: request.runID)
+
+        XCTAssertEqual(result.status, .terminationFailed)
+        XCTAssertFalse(result.isConfirmed)
+        XCTAssertFalse(result.retryable)
+        XCTAssertNil(SidecarExecutionEngine.cancelledEvent(for: result))
+    }
+
+    func testCancellingMayBecomeInterruptedFailureWhenStopCannotBeConfirmed() throws {
+        var machine = EngineRunStateMachine(initial: .cancelling)
+
+        try machine.consume(.failed(.interrupted))
+
+        XCTAssertEqual(machine.state, .failed)
     }
 
     func testHermesCancellationUsesConfirmedSidecarResult() async throws {
@@ -266,6 +287,55 @@ final class ExecutionEngineTests: XCTestCase {
             SidecarExecutionEngine.cancelledEvent(for: result),
             .cancelled(.confirmedStopped)
         )
+    }
+
+    @MainActor
+    func testRuntimeRetryReusesTranscriptAndBoundedContext() async throws {
+        let firstAttempt = [EngineEvent.preparing, .thinking, .failed(.interrupted)]
+        let secondAttempt = [
+            EngineEvent.preparing,
+            .thinking,
+            .contentCompleted("completed"),
+            .completed,
+        ]
+        let engine = RecordingExecutionEngine(
+            id: IdentityID.workFast.rawValue,
+            eventSequences: [firstAttempt, secondAttempt]
+        )
+        let appModel = AppModel(
+            credentialsDefaults: UserDefaults(suiteName: "Conduit.ExecutionEngineTests")!
+        )
+        appModel.openaiAPIKey = "test-key"
+        appModel.sensingPaused = true
+        let runtime = RuntimeManager(
+            engineFactory: { _, _, _, _, _ in engine }
+        )
+        runtime.attach(appModel: appModel)
+
+        appModel.draft = "Continue the task"
+        XCTAssertTrue(runtime.sendCurrentDraft())
+        try await waitForEngineState(appModel, .failed)
+
+        let firstRequest = try XCTUnwrap(engine.request(at: 0))
+        XCTAssertEqual(
+            appModel.interruptedEngineRequest?.contextDigest ?? "",
+            firstRequest.contextDigest
+        )
+        XCTAssertEqual(appModel.messages.filter { $0.role == .user }.count, 1)
+
+        XCTAssertTrue(runtime.sendCurrentDraft())
+        try await waitForEngineState(appModel, .completed)
+
+        let secondRequest = try XCTUnwrap(engine.request(at: 1))
+        XCTAssertNotEqual(firstRequest.runID, secondRequest.runID)
+        XCTAssertEqual(firstRequest.contextDigest, secondRequest.contextDigest)
+        XCTAssertEqual(
+            firstRequest.conversationTurns.map { "\($0.role):\($0.content)" },
+            secondRequest.conversationTurns.map { "\($0.role):\($0.content)" }
+        )
+        XCTAssertEqual(appModel.messages.filter { $0.role == .user }.count, 1)
+        XCTAssertEqual(appModel.messages.filter { $0.role == .assistant }.count, 1)
+        XCTAssertEqual(appModel.messages.last?.content, "completed")
     }
 
     func testRetryPolicyReusesExistingTranscriptAndBoundedContext() {
@@ -338,5 +408,56 @@ final class ExecutionEngineTests: XCTestCase {
             events.append(event)
         }
         return events
+    }
+
+    @MainActor
+    private func waitForEngineState(
+        _ appModel: AppModel,
+        _ expected: EngineRunState
+    ) async throws {
+        for _ in 0..<100 {
+            if appModel.engineRunState == expected { return }
+            try await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTFail("Timed out waiting for engine state \(expected)")
+    }
+}
+
+private final class RecordingExecutionEngine: ExecutionEngine, @unchecked Sendable {
+    let id: String
+    private let lock = NSLock()
+    private var requests: [EngineRequest] = []
+    private var eventSequences: [[EngineEvent]]
+
+    init(id: String, eventSequences: [[EngineEvent]]) {
+        self.id = id
+        self.eventSequences = eventSequences
+    }
+
+    func readiness() async -> EngineReadiness { .ready }
+
+    func start(_ request: EngineRequest) -> AsyncStream<EngineEvent> {
+        lock.lock()
+        requests.append(request)
+        let events = eventSequences.isEmpty ? [] : eventSequences.removeFirst()
+        lock.unlock()
+
+        return AsyncStream { continuation in
+            for event in events {
+                continuation.yield(event)
+            }
+            continuation.finish()
+        }
+    }
+
+    func cancel(runID: UUID) async -> CancellationResult {
+        .terminationFailed
+    }
+
+    func request(at index: Int) -> EngineRequest? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard requests.indices.contains(index) else { return nil }
+        return requests[index]
     }
 }

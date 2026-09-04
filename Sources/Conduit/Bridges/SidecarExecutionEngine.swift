@@ -127,16 +127,23 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
 
     func cancel(runID: UUID) async -> CancellationResult {
         guard run.acceptsCancellation(for: runID) else {
-            return .alreadyExited
+            if hermesCancellation != nil {
+                return .alreadyExited
+            }
+            return CancellationResult(
+                status: .terminationFailed,
+                message: "Provider cancellation could not be confirmed.",
+                retryable: false
+            )
         }
 
         guard let hermesCancellation else {
             await run.cancelTransport()
-            run.finish(retainingCancellation: true)
+            run.finish(retainingCancellation: false)
             return CancellationResult(
-                status: .pending,
-                message: "Provider cancellation requested; remote execution is not confirmed.",
-                retryable: true
+                status: .terminationFailed,
+                message: "Provider cancellation could not be confirmed; the local stream was closed.",
+                retryable: false
             )
         }
 
