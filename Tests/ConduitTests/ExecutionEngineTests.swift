@@ -289,6 +289,42 @@ final class ExecutionEngineTests: XCTestCase {
         )
     }
 
+    func testHermesCancellationQueriesSidecarAfterLocalStreamEnded() async {
+        let request = makeRequest()
+        let cancellation = HermesRunCancellation {
+            HermesCancellationResultDTO(
+                runID: request.runID.uuidString,
+                status: "already_exited",
+                confirmed: true,
+                retryable: false,
+                message: "Hermes had already exited."
+            )
+        }
+        let engine = makeEngine(
+            hermesCancellation: cancellation,
+            streamOperation: { _, _ in }
+        )
+
+        _ = await collect(engine.start(request))
+        let result = await engine.cancel(runID: request.runID)
+
+        XCTAssertEqual(result.status, .alreadyExited)
+        XCTAssertTrue(result.isConfirmed)
+    }
+
+    func testEngineStreamMapsMalformedTransportErrorToMalformedFailure() async {
+        let engine = makeEngine { _, _ in
+            throw RuntimeClientError.malformedStream("invalid frame")
+        }
+
+        let events = await collect(engine.start(makeRequest()))
+
+        XCTAssertEqual(
+            events,
+            [.preparing, .thinking, .failed(.malformedStream("invalid frame"))]
+        )
+    }
+
     @MainActor
     func testRuntimeRetryReusesTranscriptAndBoundedContext() async throws {
         let firstAttempt = [EngineEvent.preparing, .thinking, .failed(.interrupted)]

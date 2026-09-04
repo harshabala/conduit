@@ -17,7 +17,13 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "conduit_runtime"))
 
 import super_engines  # noqa: E402
-from server import Handler, redact, stream_openai, stream_upstream_sse  # noqa: E402
+from server import (  # noqa: E402
+    Handler,
+    ProviderRunRegistry,
+    redact,
+    stream_openai,
+    stream_upstream_sse,
+)
 from super_engines import cancel_hermes_run, hermes_chat, hermes_status  # noqa: E402
 
 
@@ -33,6 +39,14 @@ class _Response:
 
     def readline(self):
         return next(self._chunks, b"")
+
+
+class _ClosableResponse:
+    def __init__(self):
+        self.closed = threading.Event()
+
+    def close(self):
+        self.closed.set()
 
 
 class _ScriptedProcess:
@@ -195,6 +209,41 @@ class ServerTests(unittest.TestCase):
             "HermesRunRegistry must own reservation and cancellation state",
         )
         return registry_type(term_grace_seconds=0.001, kill_grace_seconds=0.001)
+
+    def test_provider_registry_closes_upstream_before_confirming_stop(self):
+        registry = ProviderRunRegistry(wait_timeout_seconds=0.2)
+        run_id = "provider-run-1"
+        response = _ClosableResponse()
+
+        self.assertTrue(registry.reserve(run_id))
+        self.assertFalse(registry.reserve(run_id))
+        registry.attach_response(run_id, response)
+
+        result_holder = {}
+        cancellation = threading.Thread(
+            target=lambda: result_holder.setdefault("result", registry.cancel(run_id))
+        )
+        cancellation.start()
+
+        self.assertTrue(response.closed.wait(timeout=0.2))
+        registry.finish(run_id)
+        cancellation.join(timeout=0.5)
+
+        self.assertFalse(cancellation.is_alive())
+        self.assertEqual(result_holder["result"]["status"], "confirmed_stopped")
+        self.assertTrue(result_holder["result"]["confirmed"])
+
+    def test_provider_registry_reports_pending_without_releasing_run(self):
+        registry = ProviderRunRegistry(wait_timeout_seconds=0)
+        run_id = "provider-run-2"
+
+        self.assertTrue(registry.reserve(run_id))
+        result = registry.cancel(run_id)
+
+        self.assertEqual(result["status"], "pending")
+        self.assertFalse(result["confirmed"])
+        self.assertTrue(result["retryable"])
+        self.assertFalse(registry.reserve(run_id))
 
     def assert_rest_and_sse_failure_match(
         self,

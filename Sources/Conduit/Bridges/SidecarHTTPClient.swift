@@ -114,6 +114,7 @@ enum RuntimeClientError: LocalizedError {
     case http(Int, String)
     case runtime(code: String, message: String)
     case interrupted
+    case malformedStream(String)
     case streamFailed(String)
 
     var errorDescription: String? {
@@ -125,6 +126,7 @@ enum RuntimeClientError: LocalizedError {
         case .runtime(let code, let message):
             return "Runtime error (\(code)): \(ConduitLog.redact(message))"
         case .interrupted: return "Stream ended before an explicit terminal event"
+        case .malformedStream(let message): return ConduitLog.redact(message)
         case .streamFailed(let msg): return ConduitLog.redact(msg)
         }
     }
@@ -377,7 +379,7 @@ actor SidecarHTTPClient {
                     }
                     throw RuntimeClientError.runtime(code: code, message: message)
                 case .malformedFrame(let reason):
-                    throw RuntimeClientError.streamFailed("Malformed SSE frame: \(reason)")
+                    throw RuntimeClientError.malformedStream(reason)
                 case .failedBeforeDone:
                     throw RuntimeClientError.interrupted
                 }
@@ -446,6 +448,15 @@ actor SidecarHTTPClient {
     func cancelHermesRun(runID: String) async throws -> HermesCancellationResultDTO {
         let data = try await post(
             path: "/v1/super/hermes/cancel",
+            body: ["run_id": runID],
+            timeoutInterval: 7
+        )
+        return try JSONDecoder().decode(HermesCancellationResultDTO.self, from: data)
+    }
+
+    func cancelProviderRun(runID: String) async throws -> HermesCancellationResultDTO {
+        let data = try await post(
+            path: "/v1/cancel",
             body: ["run_id": runID],
             timeoutInterval: 7
         )

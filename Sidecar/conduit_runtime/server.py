@@ -8,6 +8,8 @@ import json
 import re
 import ssl
 import sys
+import threading
+import time
 import traceback
 import urllib.error
 import urllib.request
@@ -29,6 +31,101 @@ HERMES_CANCELLATION_STATUSES = {
     "termination_failed",
     "not_found",
 }
+
+
+def provider_cancellation_payload(
+    run_id: Optional[str],
+    status: str,
+    detail: str = "",
+) -> Dict[str, Any]:
+    messages = {
+        "confirmed_stopped": "Provider stream stopped.",
+        "already_exited": "Provider stream had already exited.",
+        "pending": "Provider cancellation is still pending.",
+        "not_found": "No provider run ID was found.",
+    }
+    confirmed = status in {"confirmed_stopped", "already_exited"}
+    return {
+        "run_id": run_id,
+        "status": status,
+        "confirmed": confirmed,
+        "retryable": status == "pending",
+        "message": detail or messages[status],
+    }
+
+
+class ProviderRunRegistry:
+    """Tracks upstream provider streams so cancellation cannot race a retry."""
+
+    def __init__(self, *, wait_timeout_seconds: float = 5.0) -> None:
+        self._condition = threading.Condition(threading.Lock())
+        self._runs: Dict[str, Dict[str, Any]] = {}
+        self._wait_timeout_seconds = max(0.0, wait_timeout_seconds)
+
+    def reserve(self, run_id: Any) -> bool:
+        if not valid_run_id(run_id):
+            return False
+        key = run_id.strip()
+        with self._condition:
+            slot = self._runs.get(key)
+            if slot is not None and not slot["finished"]:
+                return False
+            self._runs[key] = {
+                "response": None,
+                "cancel_requested": False,
+                "finished": False,
+            }
+            return True
+
+    def attach_response(self, run_id: str, response: Any) -> None:
+        with self._condition:
+            slot = self._runs.get(run_id)
+            if slot is None or slot["finished"]:
+                should_close = True
+            else:
+                slot["response"] = response
+                should_close = slot["cancel_requested"]
+        if should_close:
+            response.close()
+
+    def finish(self, run_id: Optional[str]) -> None:
+        if not valid_run_id(run_id):
+            return
+        with self._condition:
+            slot = self._runs.get(run_id.strip())
+            if slot is None:
+                return
+            slot["finished"] = True
+            slot["response"] = None
+            self._condition.notify_all()
+
+    def cancel(self, run_id: Any) -> Dict[str, Any]:
+        if not valid_run_id(run_id):
+            return provider_cancellation_payload(run_id, "not_found")
+        key = run_id.strip()
+        with self._condition:
+            slot = self._runs.get(key)
+            if slot is None:
+                return provider_cancellation_payload(key, "not_found")
+            if slot["finished"]:
+                return provider_cancellation_payload(key, "already_exited")
+            slot["cancel_requested"] = True
+            response = slot["response"]
+
+        if response is not None:
+            response.close()
+
+        deadline = time.monotonic() + self._wait_timeout_seconds
+        with self._condition:
+            while not slot["finished"]:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return provider_cancellation_payload(key, "pending")
+                self._condition.wait(timeout=remaining)
+            return provider_cancellation_payload(key, "confirmed_stopped")
+
+
+_PROVIDER_RUN_REGISTRY = ProviderRunRegistry()
 
 
 def invalid_run_id_payload(run_id: Any) -> Dict[str, Any]:
@@ -127,6 +224,7 @@ def stream_upstream_sse(
     extract_delta,
     *,
     stop_on_done: bool = False,
+    run_id: Optional[str] = None,
 ) -> str:
     """Shared upstream SSE control flow: read lines, emit deltas, complete or error.
 
@@ -136,6 +234,8 @@ def stream_upstream_sse(
     full: List[str] = []
     try:
         with http_json("POST", url, headers, body) as resp:
+            if run_id:
+                _PROVIDER_RUN_REGISTRY.attach_response(run_id, resp)
             while True:
                 raw = resp.readline()
                 if not raw:
@@ -175,6 +275,8 @@ def stream_upstream_sse(
         wfile.write(sse("runtime.error", {"code": "upstream", "message": redact(str(e))}))
         wfile.write(sse("done"))
         return ""
+    finally:
+        _PROVIDER_RUN_REGISTRY.finish(run_id)
 
     text = "".join(full)
     wfile.write(sse("assistant.completed", {"text": text}))
@@ -183,7 +285,13 @@ def stream_upstream_sse(
     return text
 
 
-def stream_openai(messages: List[dict], creds: dict, wfile) -> str:
+def stream_openai(
+    messages: List[dict],
+    creds: dict,
+    wfile,
+    *,
+    run_id: Optional[str] = None,
+) -> str:
     api_key = creds.get("openai_api_key") or ""
     base = (creds.get("openai_base_url") or "https://api.openai.com/v1").rstrip("/")
     model = creds.get("openai_model") or "gpt-4o-mini"
@@ -210,10 +318,24 @@ def stream_openai(messages: List[dict], creds: dict, wfile) -> str:
             return None
         return (choices[0].get("delta") or {}).get("content")
 
-    return stream_upstream_sse(wfile, url, headers, body, extract_delta, stop_on_done=True)
+    return stream_upstream_sse(
+        wfile,
+        url,
+        headers,
+        body,
+        extract_delta,
+        stop_on_done=True,
+        run_id=run_id,
+    )
 
 
-def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
+def stream_gemini(
+    messages: List[dict],
+    creds: dict,
+    wfile,
+    *,
+    run_id: Optional[str] = None,
+) -> str:
     api_key = creds.get("gemini_api_key") or ""
     model = creds.get("gemini_model") or "gemini-2.0-flash"
     if not api_key:
@@ -251,7 +373,14 @@ def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
         parts = ((cands[0].get("content") or {}).get("parts")) or []
         return [part.get("text") for part in parts if part.get("text")]
 
-    return stream_upstream_sse(wfile, url, headers, body, extract_delta)
+    return stream_upstream_sse(
+        wfile,
+        url,
+        headers,
+        body,
+        extract_delta,
+        run_id=run_id,
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -371,6 +500,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(200, install_cua_via_hermes())
             return
 
+        if path == "/v1/cancel":
+            run_id = req.get("run_id")
+            if not valid_run_id(run_id):
+                self._send_json(400, invalid_run_id_payload(run_id))
+                return
+            self._send_json(200, _PROVIDER_RUN_REGISTRY.cancel(run_id))
+            return
+
         if path == "/v1/super/hermes/cancel" and cancel_hermes_run:
             run_id = req.get("run_id")
             result = cancel_hermes_run(run_id)
@@ -420,12 +557,26 @@ class Handler(BaseHTTPRequestHandler):
         creds = req.get("credentials") or {}
         engine = (req.get("engine") or "").lower()
         computer_use = bool(req.get("computer_use"))
+        run_id = req.get("run_id")
+        is_hermes = identity == "hermes" or engine == "hermes"
 
-        if identity == "hermes" or engine == "hermes":
-            run_id = req.get("run_id")
-            if not valid_run_id(run_id):
-                self._send_json(400, invalid_run_id_payload(run_id))
+        if not valid_run_id(run_id):
+            self._send_json(400, invalid_run_id_payload(run_id))
+            return
+        provider_reserved = False
+        if not is_hermes:
+            if not _PROVIDER_RUN_REGISTRY.reserve(run_id):
+                self._send_json(
+                    409,
+                    {
+                        "ok": False,
+                        "error": "duplicate_run_id",
+                        "run_id": run_id,
+                        "message": "A provider run with this ID is still active.",
+                    },
+                )
                 return
+            provider_reserved = True
 
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
@@ -436,7 +587,7 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             # Hermes agent path (forked harness)
-            if identity == "hermes" or engine == "hermes":
+            if is_hermes:
                 if not hermes_chat:
                     self.wfile.write(sse("runtime.error", {"code": "no_hermes", "message": "Hermes engine unavailable"}))
                     self.wfile.write(sse("done"))
@@ -481,9 +632,9 @@ class Handler(BaseHTTPRequestHandler):
                         )
                     self.wfile.write(sse("done"))
             elif identity == "deep_work":
-                stream_gemini(messages, creds, self.wfile)
+                stream_gemini(messages, creds, self.wfile, run_id=run_id)
             else:
-                stream_openai(messages, creds, self.wfile)
+                stream_openai(messages, creds, self.wfile, run_id=run_id)
         except Exception:
             log(traceback.format_exc())
             try:
@@ -491,6 +642,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.wfile.write(sse("done"))
             except Exception:
                 pass
+        finally:
+            if provider_reserved:
+                _PROVIDER_RUN_REGISTRY.finish(run_id)
         try:
             self.wfile.flush()
         except Exception:

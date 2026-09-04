@@ -10,7 +10,7 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
     let id: String
 
     private let client: SidecarHTTPClient
-    private let hermesCancellation: HermesRunCancellation?
+    private let runCancellation: HermesRunCancellation?
     private let credentials: CredentialsDTO
     private let providerEngine: String?
     private let streamOperation: StreamOperation?
@@ -26,7 +26,7 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
     ) {
         self.id = id
         self.client = client
-        self.hermesCancellation = hermesCancellation
+        self.runCancellation = hermesCancellation
         self.credentials = credentials
         self.providerEngine = providerEngine
         self.streamOperation = streamOperation
@@ -58,7 +58,7 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
             run.reserve(runID: request.runID)
             let sidecarRequest = sidecarRequest(from: request)
 
-            let task = Task { [client, hermesCancellation, run, streamOperation] in
+            let task = Task { [client, runCancellation, run, streamOperation] in
                 await emitter.emit(.preparing)
                 await emitter.emit(.thinking)
 
@@ -78,7 +78,7 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
                     }
                     await emitter.finish(interruptIfNonterminal: true)
                 } catch is CancellationError {
-                    retainCancellation = hermesCancellation != nil
+                    retainCancellation = runCancellation != nil
                     await emitter.finish(interruptIfNonterminal: false)
                 } catch let error as HermesExecutionTerminationError {
                     let cancellation = Self.cancellationResult(
@@ -100,15 +100,15 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
                     }
                     await emitter.finish(interruptIfNonterminal: false)
                 } catch RuntimeClientError.interrupted {
-                    retainCancellation = hermesCancellation != nil
+                    retainCancellation = runCancellation != nil
                     await emitter.emit(.failed(.interrupted))
                     await emitter.finish(interruptIfNonterminal: false)
                 } catch let RuntimeClientError.runtime(code, message) {
-                    retainCancellation = hermesCancellation != nil
+                    retainCancellation = runCancellation != nil
                     await emitter.emit(.failed(.provider(code: code, message: message)))
                     await emitter.finish(interruptIfNonterminal: false)
                 } catch {
-                    retainCancellation = hermesCancellation != nil
+                    retainCancellation = runCancellation != nil
                     await emitter.emit(.failed(Self.failure(for: error)))
                     await emitter.finish(interruptIfNonterminal: false)
                 }
@@ -126,10 +126,15 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
     }
 
     func cancel(runID: UUID) async -> CancellationResult {
-        guard run.acceptsCancellation(for: runID) else {
-            if hermesCancellation != nil {
-                return .alreadyExited
-            }
+        guard run.matches(runID) else {
+            return CancellationResult(
+                status: .terminationFailed,
+                message: "Cancellation confirmation did not match this run.",
+                retryable: true
+            )
+        }
+
+        guard let runCancellation else {
             return CancellationResult(
                 status: .terminationFailed,
                 message: "Provider cancellation could not be confirmed.",
@@ -137,18 +142,8 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
             )
         }
 
-        guard let hermesCancellation else {
-            await run.cancelTransport()
-            run.finish(retainingCancellation: false)
-            return CancellationResult(
-                status: .terminationFailed,
-                message: "Provider cancellation could not be confirmed; the local stream was closed.",
-                retryable: false
-            )
-        }
-
         let result = await Self.resolveCancellation(
-            using: hermesCancellation,
+            using: runCancellation,
             expectedRunID: runID
         )
         if result.isConfirmed {
@@ -250,6 +245,8 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
                 return .interrupted
             case .runtime(let code, let message):
                 return .provider(code: code, message: message)
+            case .malformedStream(let reason):
+                return .malformedStream(reason)
             case .streamFailed(let message):
                 return .transport(message)
             default:
@@ -301,6 +298,12 @@ private final class SidecarExecutionRun: @unchecked Sendable {
     private var cancellationRequested = false
     private var finished = false
     private var retainCancellation = false
+
+    func matches(_ runID: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return self.runID == runID
+    }
 
     func reserve(runID: UUID) {
         lock.lock()

@@ -190,6 +190,14 @@ final class RuntimeManager: ObservableObject {
         guard acceptsLifecycleTransition(token) else { return false }
         let ownersIntent: HermesOwnedSidecarLifecycleIntent =
             intent == .restart ? .restart : .quit
+        let providerStopped = await confirmActiveProviderRunStopped(
+            transitionToken: token
+        )
+        guard acceptsLifecycleTransition(token) else { return false }
+        guard providerStopped else {
+            completeLifecycleTransition(token)
+            return false
+        }
         let ownersStopped = await confirmHermesOwnersStopped(
             for: ownersIntent,
             transitionToken: token
@@ -223,6 +231,23 @@ final class RuntimeManager: ObservableObject {
 
         completeLifecycleTransition(token)
         return true
+    }
+
+    private func confirmActiveProviderRunStopped(
+        transitionToken: UInt64
+    ) async -> Bool {
+        guard acceptsLifecycleTransition(transitionToken) else { return false }
+        guard activeHermesRunID == nil,
+              activeEngine != nil,
+              activeRunID != nil,
+              activePrompt != nil else { return true }
+
+        cancelStream()
+        guard let cancellationTask else { return false }
+        await cancellationTask.value
+
+        guard acceptsLifecycleTransition(transitionToken) else { return false }
+        return activeEngine == nil && activeRunID == nil && activePrompt == nil
     }
 
     private func acceptsLifecycleTransition(_ token: UInt64) -> Bool {
@@ -729,10 +754,11 @@ final class RuntimeManager: ObservableObject {
 
         let streamGeneration = lifecycleGeneration
         let client = self.client
-        let cancellation = hermesRunID.map { runID in
-            HermesRunCancellation {
-                try await client.cancelHermesRun(runID: runID)
+        let cancellation = HermesRunCancellation {
+            if usingHermes {
+                return try await client.cancelHermesRun(runID: runID.uuidString)
             }
+            return try await client.cancelProviderRun(runID: runID.uuidString)
         }
         activeHermesRunID = hermesRunID
         let engine = engineFactory(
