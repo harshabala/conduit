@@ -581,8 +581,7 @@ final class RuntimeManager: ObservableObject {
             hermesCancellationOwners[runID.uuidString] = owner
         }
         guard let appModel,
-              appModel.engineRunState != .cancelling,
-              appModel.engineRunState != .failed else { return }
+              appModel.engineRunState != .cancelling else { return }
         do {
             try appModel.consumeEngineEvent(.cancelling)
         } catch {

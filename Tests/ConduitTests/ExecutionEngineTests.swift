@@ -258,6 +258,14 @@ final class ExecutionEngineTests: XCTestCase {
         XCTAssertEqual(machine.state, .failed)
     }
 
+    func testFailedCleanupCanReenterCancellingForRetry() throws {
+        var machine = EngineRunStateMachine(initial: .failed)
+
+        try machine.consume(.cancelling)
+
+        XCTAssertEqual(machine.state, .cancelling)
+    }
+
     func testHermesCancellationUsesConfirmedSidecarResult() async throws {
         let request = makeRequest()
         let cancellation = HermesRunCancellation {

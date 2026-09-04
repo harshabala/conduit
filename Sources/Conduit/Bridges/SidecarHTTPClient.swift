@@ -377,7 +377,14 @@ actor SidecarHTTPClient {
                             executionMessage: message
                         )
                     }
-                    throw RuntimeClientError.runtime(code: code, message: message)
+                    switch code {
+                    case "malformed_stream":
+                        throw RuntimeClientError.malformedStream(message)
+                    case "incomplete_stream":
+                        throw RuntimeClientError.interrupted
+                    default:
+                        throw RuntimeClientError.runtime(code: code, message: message)
+                    }
                 case .malformedFrame(let reason):
                     throw RuntimeClientError.malformedStream(reason)
                 case .failedBeforeDone:

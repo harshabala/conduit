@@ -81,6 +81,11 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
                     retainCancellation = runCancellation != nil
                     await emitter.finish(interruptIfNonterminal: false)
                 } catch let error as HermesExecutionTerminationError {
+                    if run.isCancellationRequested() {
+                        await emitter.finish(interruptIfNonterminal: false)
+                        run.finish(retainingCancellation: true)
+                        return
+                    }
                     let cancellation = Self.cancellationResult(
                         from: error.result,
                         expectedRunID: request.runID
@@ -101,15 +106,21 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
                     await emitter.finish(interruptIfNonterminal: false)
                 } catch RuntimeClientError.interrupted {
                     retainCancellation = runCancellation != nil
-                    await emitter.emit(.failed(.interrupted))
+                    if !run.isCancellationRequested() {
+                        await emitter.emit(.failed(.interrupted))
+                    }
                     await emitter.finish(interruptIfNonterminal: false)
                 } catch let RuntimeClientError.runtime(code, message) {
                     retainCancellation = runCancellation != nil
-                    await emitter.emit(.failed(.provider(code: code, message: message)))
+                    if !run.isCancellationRequested() {
+                        await emitter.emit(.failed(.provider(code: code, message: message)))
+                    }
                     await emitter.finish(interruptIfNonterminal: false)
                 } catch {
                     retainCancellation = runCancellation != nil
-                    await emitter.emit(.failed(Self.failure(for: error)))
+                    if !run.isCancellationRequested() {
+                        await emitter.emit(.failed(Self.failure(for: error)))
+                    }
                     await emitter.finish(interruptIfNonterminal: false)
                 }
 
@@ -142,6 +153,7 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
             )
         }
 
+        run.markCancellationRequested()
         let result = await Self.resolveCancellation(
             using: runCancellation,
             expectedRunID: runID
@@ -337,6 +349,18 @@ private final class SidecarExecutionRun: @unchecked Sendable {
         let task = task
         lock.unlock()
         task?.cancel()
+    }
+
+    func markCancellationRequested() {
+        lock.lock()
+        cancellationRequested = true
+        lock.unlock()
+    }
+
+    func isCancellationRequested() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancellationRequested
     }
 
     func cancelTransport() async {

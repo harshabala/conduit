@@ -241,7 +241,8 @@ public struct EngineRunStateMachine: Sendable {
              (.cancelling, .failed):
             return .failed
         case (.preparing, .cancelling), (.thinking, .cancelling),
-             (.responding, .cancelling), (.awaitingApproval, .cancelling):
+             (.responding, .cancelling), (.awaitingApproval, .cancelling),
+             (.failed, .cancelling):
             return .cancelling
         case (.cancelling, .cancelled(let result)) where result.isConfirmed:
             return .cancelled

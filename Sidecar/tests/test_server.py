@@ -210,7 +210,7 @@ class ServerTests(unittest.TestCase):
         )
         return registry_type(term_grace_seconds=0.001, kill_grace_seconds=0.001)
 
-    def test_provider_registry_closes_upstream_before_confirming_stop(self):
+    def test_provider_registry_waits_for_natural_finish_before_confirming_stop(self):
         registry = ProviderRunRegistry(wait_timeout_seconds=0.2)
         run_id = "provider-run-1"
         response = _ClosableResponse()
@@ -225,13 +225,37 @@ class ServerTests(unittest.TestCase):
         )
         cancellation.start()
 
-        self.assertTrue(response.closed.wait(timeout=0.2))
-        registry.finish(run_id)
+        self.assertFalse(response.closed.wait(timeout=0.05))
+        registry.finish(run_id, natural_completion=True)
         cancellation.join(timeout=0.5)
 
         self.assertFalse(cancellation.is_alive())
-        self.assertEqual(result_holder["result"]["status"], "confirmed_stopped")
+        self.assertEqual(result_holder["result"]["status"], "already_exited")
         self.assertTrue(result_holder["result"]["confirmed"])
+
+    def test_provider_registry_keeps_uncertain_cancel_reserved(self):
+        registry = ProviderRunRegistry(wait_timeout_seconds=0)
+        run_id = "provider-run-uncertain"
+
+        self.assertTrue(registry.reserve(run_id))
+        self.assertEqual(registry.cancel(run_id)["status"], "pending")
+        registry.finish(run_id)
+
+        result = registry.cancel(run_id)
+        self.assertEqual(result["status"], "pending")
+        self.assertFalse(result["confirmed"])
+        self.assertFalse(registry.reserve(run_id))
+
+    def test_provider_registry_normalizes_run_ids(self):
+        registry = ProviderRunRegistry(wait_timeout_seconds=0)
+        response = _ClosableResponse()
+
+        self.assertTrue(registry.reserve("provider-run-normalized"))
+        registry.attach_response(" provider-run-normalized ", response)
+        self.assertEqual(
+            registry.cancel(" provider-run-normalized ")["status"],
+            "pending",
+        )
 
     def test_provider_registry_reports_pending_without_releasing_run(self):
         registry = ProviderRunRegistry(wait_timeout_seconds=0)
@@ -342,7 +366,10 @@ class ServerTests(unittest.TestCase):
     def test_sse_helper_emits_delta_completed_and_done(self):
         out = io.BytesIO()
         response = _Response(
-            [b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n']
+            [
+                b'data: {"choices":[{"delta":{"content":"Hi"}}]}\n\n',
+                b"data: [DONE]\n\n",
+            ]
         )
 
         with mock.patch("server.http_json", return_value=response):
@@ -361,6 +388,48 @@ class ServerTests(unittest.TestCase):
         self.assertIn('"assistant.delta"', body)
         self.assertIn('"assistant.completed"', body)
         self.assertIn('"done"', body)
+
+    def test_sse_helper_rejects_malformed_upstream_json(self):
+        out = io.BytesIO()
+        response = _Response([b"data: {not-json}\n\n"])
+
+        with mock.patch("server.http_json", return_value=response):
+            stream_upstream_sse(
+                out,
+                "https://example.invalid",
+                {},
+                {},
+                lambda _obj: "ignored",
+                stop_on_done=True,
+            )
+
+        body = out.getvalue().decode()
+        self.assertIn('"code": "malformed_stream"', body)
+        self.assertIn('"type": "done"', body)
+        self.assertNotIn('"assistant.completed"', body)
+
+    def test_sse_helper_rejects_eof_without_terminal_marker(self):
+        out = io.BytesIO()
+        response = _Response(
+            [b'data: {"choices":[{"delta":{"content":"partial"}}]}\n\n']
+        )
+
+        with mock.patch("server.http_json", return_value=response):
+            stream_upstream_sse(
+                out,
+                "https://example.invalid",
+                {},
+                {},
+                lambda obj: (obj.get("choices") or [{}])[0]
+                .get("delta", {})
+                .get("content"),
+                stop_on_done=True,
+            )
+
+        body = out.getvalue().decode()
+        self.assertIn('"code": "incomplete_stream"', body)
+        self.assertIn('"type": "done"', body)
+        self.assertNotIn('"assistant.completed"', body)
 
     @mock.patch("super_engines.hermes_bin", return_value="/tmp/hermes")
     @mock.patch("super_engines.run_cmd", return_value=(1, "hermes 1.2.3", "version failed"))

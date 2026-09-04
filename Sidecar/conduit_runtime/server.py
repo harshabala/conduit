@@ -57,63 +57,108 @@ def provider_cancellation_payload(
 class ProviderRunRegistry:
     """Tracks upstream provider streams so cancellation cannot race a retry."""
 
-    def __init__(self, *, wait_timeout_seconds: float = 5.0) -> None:
+    def __init__(
+        self,
+        *,
+        wait_timeout_seconds: float = 5.0,
+        finished_ttl_seconds: float = 300.0,
+        max_finished_runs: int = 256,
+    ) -> None:
         self._condition = threading.Condition(threading.Lock())
         self._runs: Dict[str, Dict[str, Any]] = {}
         self._wait_timeout_seconds = max(0.0, wait_timeout_seconds)
+        self._finished_ttl_seconds = max(0.0, finished_ttl_seconds)
+        self._max_finished_runs = max(1, max_finished_runs)
+
+    def _prune_finished_locked(self) -> None:
+        now = time.monotonic()
+        finished = [
+            (key, slot)
+            for key, slot in self._runs.items()
+            if slot["finished"]
+            and now - slot["finished_at"] >= self._finished_ttl_seconds
+        ]
+        for key, _slot in finished:
+            self._runs.pop(key, None)
+
+        finished = [
+            (key, slot)
+            for key, slot in self._runs.items()
+            if slot["finished"]
+        ]
+        if len(finished) > self._max_finished_runs:
+            finished.sort(key=lambda item: item[1]["finished_at"])
+            for key, _slot in finished[: len(finished) - self._max_finished_runs]:
+                self._runs.pop(key, None)
 
     def reserve(self, run_id: Any) -> bool:
         if not valid_run_id(run_id):
             return False
         key = run_id.strip()
         with self._condition:
+            self._prune_finished_locked()
             slot = self._runs.get(key)
             if slot is not None and not slot["finished"]:
+                return False
+            if slot is not None and slot["cancel_requested"]:
                 return False
             self._runs[key] = {
                 "response": None,
                 "cancel_requested": False,
                 "finished": False,
+                "natural_completion": False,
+                "finished_at": 0.0,
             }
             return True
 
     def attach_response(self, run_id: str, response: Any) -> None:
+        key = run_id.strip()
         with self._condition:
-            slot = self._runs.get(run_id)
+            slot = self._runs.get(key)
             if slot is None or slot["finished"]:
-                should_close = True
+                return
             else:
                 slot["response"] = response
-                should_close = slot["cancel_requested"]
-        if should_close:
-            response.close()
 
-    def finish(self, run_id: Optional[str]) -> None:
+    def finish(self, run_id: Optional[str], *, natural_completion: bool = False) -> None:
         if not valid_run_id(run_id):
             return
         with self._condition:
+            self._prune_finished_locked()
             slot = self._runs.get(run_id.strip())
             if slot is None:
                 return
             slot["finished"] = True
+            slot["natural_completion"] = slot["natural_completion"] or natural_completion
             slot["response"] = None
+            slot["finished_at"] = time.monotonic()
             self._condition.notify_all()
+
+    def is_cancel_requested(self, run_id: Optional[str]) -> bool:
+        if not valid_run_id(run_id):
+            return False
+        with self._condition:
+            slot = self._runs.get(run_id.strip())
+            return bool(slot and slot["cancel_requested"])
 
     def cancel(self, run_id: Any) -> Dict[str, Any]:
         if not valid_run_id(run_id):
             return provider_cancellation_payload(run_id, "not_found")
         key = run_id.strip()
         with self._condition:
+            self._prune_finished_locked()
             slot = self._runs.get(key)
             if slot is None:
                 return provider_cancellation_payload(key, "not_found")
             if slot["finished"]:
-                return provider_cancellation_payload(key, "already_exited")
+                if slot["natural_completion"]:
+                    return provider_cancellation_payload(key, "already_exited")
+                return provider_cancellation_payload(
+                    key,
+                    "pending",
+                    "Provider cancellation could not be confirmed.",
+                )
             slot["cancel_requested"] = True
-            response = slot["response"]
-
-        if response is not None:
-            response.close()
 
         deadline = time.monotonic() + self._wait_timeout_seconds
         with self._condition:
@@ -122,7 +167,13 @@ class ProviderRunRegistry:
                 if remaining <= 0:
                     return provider_cancellation_payload(key, "pending")
                 self._condition.wait(timeout=remaining)
-            return provider_cancellation_payload(key, "confirmed_stopped")
+            if slot["natural_completion"]:
+                return provider_cancellation_payload(key, "already_exited")
+            return provider_cancellation_payload(
+                key,
+                "pending",
+                "Provider cancellation could not be confirmed.",
+            )
 
 
 _PROVIDER_RUN_REGISTRY = ProviderRunRegistry()
@@ -224,6 +275,7 @@ def stream_upstream_sse(
     extract_delta,
     *,
     stop_on_done: bool = False,
+    is_terminal=None,
     run_id: Optional[str] = None,
 ) -> str:
     """Shared upstream SSE control flow: read lines, emit deltas, complete or error.
@@ -232,6 +284,7 @@ def stream_upstream_sse(
     (or iterable of delta strings). OpenAI adapters pass stop_on_done=True for [DONE].
     """
     full: List[str] = []
+    terminal_observed = False
     try:
         with http_json("POST", url, headers, body) as resp:
             if run_id:
@@ -248,13 +301,24 @@ def stream_upstream_sse(
                     if not data:
                         continue
                     if stop_on_done and data == "[DONE]":
+                        terminal_observed = True
                         break
                     try:
                         obj = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
+                    except json.JSONDecodeError as exc:
+                        raise ValueError("Malformed upstream SSE JSON") from exc
+                    if not isinstance(obj, dict):
+                        raise ValueError("Malformed upstream SSE JSON object")
+                    if is_terminal is not None and is_terminal(obj):
+                        terminal_observed = True
                     extracted = extract_delta(obj)
                     if extracted is None:
+                        if terminal_observed and is_terminal is not None:
+                            break
+                        continue
+                    if run_id and _PROVIDER_RUN_REGISTRY.is_cancel_requested(run_id):
+                        if terminal_observed and is_terminal is not None:
+                            break
                         continue
                     if isinstance(extracted, str):
                         deltas = [extracted] if extracted else []
@@ -266,19 +330,78 @@ def stream_upstream_sse(
                         full.append(delta)
                         wfile.write(sse("assistant.delta", {"text": delta}))
                         wfile.flush()
+                    if terminal_observed and is_terminal is not None:
+                        break
     except urllib.error.HTTPError as e:
         err = e.read().decode("utf-8", errors="replace")
-        wfile.write(sse("runtime.error", {"code": f"http_{e.code}", "message": redact(err)[:500]}))
+        if run_id and _PROVIDER_RUN_REGISTRY.is_cancel_requested(run_id):
+            pending = provider_cancellation_payload(
+                run_id,
+                "pending",
+                "Provider cancellation could not be confirmed.",
+            )
+            wfile.write(
+                sse(
+                    "runtime.error",
+                    {"code": "provider_stop_pending", "message": pending["message"], **pending},
+                )
+            )
+        else:
+            wfile.write(sse("runtime.error", {"code": f"http_{e.code}", "message": redact(err)[:500]}))
         wfile.write(sse("done"))
         return ""
     except Exception as e:
-        wfile.write(sse("runtime.error", {"code": "upstream", "message": redact(str(e))}))
+        if run_id and _PROVIDER_RUN_REGISTRY.is_cancel_requested(run_id):
+            pending = provider_cancellation_payload(
+                run_id,
+                "pending",
+                "Provider cancellation could not be confirmed.",
+            )
+            wfile.write(
+                sse(
+                    "runtime.error",
+                    {"code": "provider_stop_pending", "message": pending["message"], **pending},
+                )
+            )
+        else:
+            code = "malformed_stream" if isinstance(e, ValueError) else "upstream"
+            wfile.write(sse("runtime.error", {"code": code, "message": redact(str(e))}))
         wfile.write(sse("done"))
         return ""
     finally:
-        _PROVIDER_RUN_REGISTRY.finish(run_id)
+        _PROVIDER_RUN_REGISTRY.finish(run_id, natural_completion=terminal_observed)
 
     text = "".join(full)
+    if run_id and _PROVIDER_RUN_REGISTRY.is_cancel_requested(run_id):
+        result = provider_cancellation_payload(
+            run_id,
+            "already_exited",
+            "Provider finished before it could be stopped.",
+        )
+        wfile.write(
+            sse(
+                "runtime.error",
+                {"code": "provider_completed_during_stop", "message": result["message"], **result},
+            )
+        )
+        wfile.write(sse("done"))
+        wfile.flush()
+        return ""
+
+    if not terminal_observed:
+        wfile.write(
+            sse(
+                "runtime.error",
+                {
+                    "code": "incomplete_stream",
+                    "message": "Provider stream ended before completion.",
+                },
+            )
+        )
+        wfile.write(sse("done"))
+        wfile.flush()
+        return ""
+
     wfile.write(sse("assistant.completed", {"text": text}))
     wfile.write(sse("done"))
     wfile.flush()
@@ -373,12 +496,17 @@ def stream_gemini(
         parts = ((cands[0].get("content") or {}).get("parts")) or []
         return [part.get("text") for part in parts if part.get("text")]
 
+    def is_terminal(obj: dict) -> bool:
+        candidates = obj.get("candidates") or []
+        return bool(candidates and candidates[0].get("finishReason"))
+
     return stream_upstream_sse(
         wfile,
         url,
         headers,
         body,
         extract_delta,
+        is_terminal=is_terminal,
         run_id=run_id,
     )
 
