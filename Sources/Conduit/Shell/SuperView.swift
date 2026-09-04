@@ -7,8 +7,6 @@ enum SuperOperation: Equatable {
     case idle
     case refreshing
     case installingCUA
-    case runningHermes
-    case cancellingHermes
 }
 
 @MainActor
@@ -23,21 +21,19 @@ final class SuperPanelModel: ObservableObject {
     @Published private(set) var operation: SuperOperation = .idle
     @Published var log: String = ""
     @Published var computerUsePrompt: String = "Describe the focused window and suggest the next work step."
-    @Published private(set) var canRetryHermesCancellation = false
-    private var hermesTask: Task<Void, Never>?
-    private var hermesGeneration: UInt64 = 0
-    private var hermesRunID: String?
-    private var hermesCancellation: HermesRunCancellation?
-    private weak var runtime: RuntimeManager?
+    private weak var appModel: AppModel?
 
-    var busy: Bool { operation != .idle }
-    var isHermesRunning: Bool { operation == .runningHermes }
-    var isHermesCancelling: Bool { operation == .cancellingHermes }
+    var busy: Bool { operation != .idle || appModel?.engineRunState.isActive == true }
+    var isHermesRunning: Bool {
+        guard let state = appModel?.engineRunState else { return false }
+        return state.isActive && state != .cancelling
+    }
+    var isHermesCancelling: Bool { appModel?.engineRunState == .cancelling }
     var isRefreshing: Bool { operation == .refreshing }
     var isInstallingCUA: Bool { operation == .installingCUA }
 
-    deinit {
-        hermesTask?.cancel()
+    func bind(appModel: AppModel) {
+        self.appModel = appModel
     }
 
     /// Super REST uses RuntimeManager's already-authenticated `sidecarClient`.
@@ -126,218 +122,25 @@ final class SuperPanelModel: ObservableObject {
         }
     }
 
-    @MainActor
     func runHermes(
         runtime: RuntimeManager,
         computerUse: Bool,
         appModel: AppModel
     ) {
-        let client = runtime.sidecarClient
         guard hermesOK else {
             log = appModel.hermesReadiness.detail
             return
         }
-        guard operation == .idle else { return }
-        let wantCU = computerUse
-        if !appModel.requireComputerUseApprovalIfNeeded(
-            wantCU: wantCU,
-            promptPreview: computerUsePrompt,
-            originTab: .superApp
-        ) {
-            log = "Approve computer use under Actions, then run again."
+        guard operation == .idle, !appModel.engineRunState.isActive else { return }
+        guard runtime.sendAdvancedPrompt(prompt: computerUsePrompt, computerUse: computerUse) else {
+            log = appModel.actionFeedback ?? "The agent could not start."
             return
         }
-        let useCU = appModel.consumeComputerUseApprovalIfNeeded(
-            wantCU: wantCU,
-            promptPreview: computerUsePrompt
-        )
-
         log = "Agent running…"
-        hermesGeneration &+= 1
-        let generation = hermesGeneration
-        let runUUID = UUID()
-        let runID = runUUID.uuidString
-        let sourcePrompt = computerUsePrompt
-        var prompt = sourcePrompt
-        if let preamble = appModel.workContextPreamble(focus: appModel.lastFocusContext) {
-            prompt =
-                "[Conduit work context — use as background; do not invent facts beyond this]\n\(preamble)\n\n\(prompt)"
-        }
-        let cancellation = HermesRunCancellation {
-            try await client.cancelHermesRun(runID: runID)
-        }
-        hermesRunID = runID
-        hermesCancellation = cancellation
-        self.runtime = runtime
-        canRetryHermesCancellation = false
-        operation = .runningHermes
-        runtime.registerHermesCancellationOwner(
-            runID: runID,
-            generation: generation,
-            cancel: {
-                await SidecarExecutionEngine.resolveCancellation(
-                    using: cancellation,
-                    expectedRunID: runUUID
-                )
-            },
-            onCancellationRequested: { [weak self] in
-                self?.requestHermesCancellation(
-                    runID: runID,
-                    generation: generation
-                )
-            },
-            onOutcome: { [weak self] outcome in
-                self?.applyHermesCancellationOutcome(
-                    outcome,
-                    runID: runID,
-                    generation: generation
-                )
-            }
-        )
-        hermesTask = Task { @MainActor [weak self] in
-            await withTaskCancellationHandler {
-                do {
-                    let text = try await client.hermesChat(
-                        prompt: prompt,
-                        computerUse: useCU,
-                        runID: runID
-                    )
-                    try Task.checkCancellation()
-                    guard let self, self.hermesGeneration == generation else { return }
-                    self.log = text
-                    appModel.appendAgentResult(prompt: sourcePrompt, result: text)
-                    self.finishHermesRun()
-                } catch is CancellationError {
-                    guard let self else { return }
-                    await self.resolveHermesCancellation(
-                        cancellation,
-                        expectedRunID: runUUID,
-                        runID: runID,
-                        generation: generation
-                    )
-                } catch let error as HermesExecutionTerminationError {
-                    guard let self, self.hermesGeneration == generation else { return }
-                    self.applyHermesCancellationOutcome(
-                        SidecarExecutionEngine.cancellationResult(
-                            from: error.result,
-                            expectedRunID: runUUID
-                        ),
-                        runID: runID,
-                        generation: generation,
-                        confirmedMessage: error.localizedDescription
-                    )
-                } catch {
-                    guard let self, self.hermesGeneration == generation else { return }
-                    self.runtime?.noteHermesExecutionCleanupUnconfirmed(
-                        runID: runID,
-                        generation: generation
-                    )
-                    self.hermesTask = nil
-                    self.operation = .cancellingHermes
-                    self.canRetryHermesCancellation = true
-                    self.log = "Agent error: \(error.localizedDescription). Cleanup is unconfirmed; retry stop."
-                }
-            } onCancel: {
-                cancellation.requestCancellation()
-            }
-        }
     }
 
-    func cancelHermesRun() async {
-        guard let runID = hermesRunID,
-              let cancellation = hermesCancellation,
-              let runUUID = UUID(uuidString: runID) else { return }
-
-        if operation == .runningHermes, let task = hermesTask {
-            requestHermesCancellation(
-                runID: runID,
-                generation: hermesGeneration
-            )
-            await task.value
-            return
-        }
-
-        guard operation == .cancellingHermes, canRetryHermesCancellation else { return }
-        canRetryHermesCancellation = false
-        log = "Retrying stop…"
-        await resolveHermesCancellation(
-            cancellation,
-            expectedRunID: runUUID,
-            runID: runID,
-            generation: hermesGeneration
-        )
-    }
-
-    private func resolveHermesCancellation(
-        _ cancellation: HermesRunCancellation,
-        expectedRunID: UUID,
-        runID: String,
-        generation: UInt64
-    ) async {
-        let result = await SidecarExecutionEngine.resolveCancellation(
-            using: cancellation,
-            expectedRunID: expectedRunID
-        )
-
-        guard hermesGeneration == generation, hermesRunID == runID else { return }
-        hermesTask = nil
-        applyHermesCancellationOutcome(
-            result,
-            runID: runID,
-            generation: generation
-        )
-    }
-
-    private func requestHermesCancellation(runID: String, generation: UInt64) {
-        guard hermesGeneration == generation, hermesRunID == runID else { return }
-        operation = .cancellingHermes
-        canRetryHermesCancellation = false
-        log = "Stopping agent…"
-        hermesTask?.cancel()
-    }
-
-    private func applyHermesCancellationOutcome(
-        _ result: CancellationResult,
-        runID: String,
-        generation: UInt64,
-        confirmedMessage: String? = nil
-    ) {
-        guard hermesGeneration == generation, hermesRunID == runID else { return }
-        hermesTask = nil
-        guard runtime?.recordHermesCancellationResult(
-            result,
-            runID: runID,
-            generation: generation
-        ) == true else {
-            operation = .cancellingHermes
-            canRetryHermesCancellation = true
-            log = "Stop confirmation did not match this run. Retry stop to try again."
-            return
-        }
-        if result.isConfirmed {
-            log = confirmedMessage ?? result.message ?? "Agent stopped."
-            finishHermesRun()
-        } else {
-            operation = .cancellingHermes
-            canRetryHermesCancellation = result.retryable
-            log = "\(result.message ?? "Agent stop is not confirmed.") Retry stop to try again."
-        }
-    }
-
-    private func finishHermesRun() {
-        if let runID = hermesRunID {
-            runtime?.unregisterHermesCancellationOwner(
-                runID: runID,
-                generation: hermesGeneration
-            )
-        }
-        hermesTask = nil
-        hermesRunID = nil
-        hermesCancellation = nil
-        canRetryHermesCancellation = false
-        if operation == .runningHermes || operation == .cancellingHermes {
-            operation = .idle
-        }
+    func cancelHermesRun(runtime: RuntimeManager) {
+        runtime.cancelStream()
     }
 }
 
@@ -353,10 +156,10 @@ struct SuperView: View {
                 engines
                 agentSection
                 journalSection
-                if !panel.log.isEmpty {
+                if let lastOutput {
                     VStack(alignment: .leading, spacing: 6) {
                         ConduitEyebrow(text: "Last output")
-                        Text(panel.log)
+                        Text(lastOutput)
                             .font(.system(size: 11, design: .monospaced))
                             .foregroundStyle(ConduitTheme.fgSecondary)
                             .textSelection(.enabled)
@@ -368,8 +171,18 @@ struct SuperView: View {
         }
         .background(ConduitTheme.bg)
         .task {
+            panel.bind(appModel: appModel)
             await panel.refresh(client: runtime.sidecarClient, appModel: appModel)
         }
+    }
+
+    private var lastOutput: String? {
+        if let message = appModel.messages.reversed().first(where: {
+            $0.role == .assistant && !$0.content.isEmpty
+        }) {
+            return message.content
+        }
+        return panel.log.isEmpty ? nil : panel.log
     }
 
     private var intro: some View {
@@ -460,17 +273,15 @@ struct SuperView: View {
 
                 ConduitPrimaryButton(
                     title: panel.isHermesCancelling
-                        ? (panel.canRetryHermesCancellation ? "Retry stop" : "Stopping agent…")
+                        ? (runtime.canRetryActiveCancellation ? "Retry stop" : "Stopping agent…")
                         : (panel.isHermesRunning ? "Stop agent" : "Run agent once"),
                     isEnabled: panel.hermesOK
                         && (panel.operation == .idle
                             || panel.isHermesRunning
-                            || panel.canRetryHermesCancellation)
+                            || runtime.canRetryActiveCancellation)
                 ) {
                     if panel.isHermesRunning || panel.isHermesCancelling {
-                        Task {
-                            await panel.cancelHermesRun()
-                        }
+                        panel.cancelHermesRun(runtime: runtime)
                     } else {
                         panel.runHermes(
                             runtime: runtime,

@@ -4,9 +4,14 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
 echo "==> swift build (release)"
-swift build -c release
+swift_build_args=(-c release)
+if [[ -n "${CONDUIT_SWIFT_SCRATCH_PATH:-}" ]]; then
+  swift_build_args+=(--scratch-path "$CONDUIT_SWIFT_SCRATCH_PATH")
+fi
+swift build "${swift_build_args[@]}"
 
-BIN="$ROOT/.build/release/Conduit"
+BUILD_ROOT="${CONDUIT_SWIFT_SCRATCH_PATH:-$ROOT/.build}"
+BIN="$BUILD_ROOT/release/Conduit"
 APP="$ROOT/dist/Conduit.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS"

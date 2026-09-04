@@ -88,6 +88,15 @@ final class RuntimeManager: ObservableObject {
     /// Shared sidecar HTTP client (health, SSE chat, Super REST). Token/port set at start.
     var sidecarClient: SidecarHTTPClient { client }
 
+    /// A nonterminal cancellation remains owned by the runtime until a later
+    /// attempt can obtain confirmation. Advanced and Chat both project this
+    /// one retry affordance.
+    var canRetryActiveCancellation: Bool {
+        cancellationTask == nil
+            && activeEngine != nil
+            && appModel?.engineRunState == .cancelling
+    }
+
     init(port: Int = 8742) {
         ownedPort = port
         client = SidecarHTTPClient(port: port)
@@ -529,29 +538,45 @@ final class RuntimeManager: ObservableObject {
         }
     }
 
-    func sendCurrentDraft() {
-        guard let appModel else { return }
+    @discardableResult
+    func sendAdvancedPrompt(prompt: String, computerUse: Bool) -> Bool {
+        guard let appModel, !appModel.isStreaming, activePrompt == nil else { return false }
+
+        let previousHermesSelection = appModel.useHermesEngine
+        let previousComputerUse = appModel.hermesComputerUse
+        appModel.useHermesEngine = true
+        appModel.hermesComputerUse = computerUse
+        appModel.draft = prompt
+        let sent = sendCurrentDraft(originTab: .superApp)
+        appModel.useHermesEngine = previousHermesSelection
+        appModel.hermesComputerUse = previousComputerUse
+        return sent
+    }
+
+    @discardableResult
+    func sendCurrentDraft(originTab: RailTab = .chat) -> Bool {
+        guard let appModel else { return false }
 
         // Stop while streaming
         if appModel.isStreaming {
             cancelStream()
-            return
+            return false
         }
-        guard activePrompt == nil else { return }
+        guard activePrompt == nil else { return false }
 
         let text = appModel.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { return false }
 
         let usingHermes = appModel.effectiveIdentity == .hermes
         if usingHermes, !hermesCancellationOwners.isEmpty {
             appModel.actionFeedback = "Previous agent cleanup is not confirmed. Restart the runtime before retrying."
-            return
+            return false
         }
         if !appModel.canChat {
             // Config gap is UX, not runtime failure — keep StatusDot out of Error (Chat empty state also nudges Settings).
             appModel.actionFeedback = "Configure \(appModel.effectiveIdentity.displayName) in Settings"
             appModel.selectedTab = .settings
-            return
+            return false
         }
 
         // Computer-use requires pending R3 approval (shared preflight)
@@ -559,11 +584,11 @@ final class RuntimeManager: ObservableObject {
         if !appModel.requireComputerUseApprovalIfNeeded(
             wantCU: wantCU,
             promptPreview: text,
-            originTab: .chat
+            originTab: originTab
         ) {
             // Action UX channel (U6) — do not write runtime statusDetail for CU gate
             appModel.actionFeedback = "Approve computer use in Actions, then send again"
-            return
+            return false
         }
 
         let pendingRetry = retryPrompt
@@ -717,6 +742,7 @@ final class RuntimeManager: ObservableObject {
             guard self.isCurrent(streamGeneration) else { return }
             self.streamTask = nil
         }
+        return true
     }
 
     private func applyEngineCancellationResult(
@@ -853,7 +879,7 @@ final class RuntimeManager: ObservableObject {
         activePrompt = nil
     }
 
-    private static func boundedContext(_ context: String?) -> String? {
+    static func boundedContext(_ context: String?) -> String? {
         guard let context else { return nil }
         return String(context.prefix(maximumContextCharacters))
     }
@@ -864,7 +890,13 @@ final class RuntimeManager: ObservableObject {
     ) {
         guard let appModel else { return }
         if appModel.engineRunState == .cancelling {
-            try? appModel.consumeEngineEvent(.cancelled(.confirmedStopped))
+            // Hermes has a sidecar/process acknowledgement. Generic providers
+            // only had their local HTTP transport cancelled, so their remote
+            // execution remains unconfirmed even after Conduit shuts down.
+            let event: EngineEvent = activeHermesRunID != nil
+                ? .cancelled(.confirmedStopped)
+                : .failed(.interrupted)
+            try? appModel.consumeEngineEvent(event)
         }
         appModel.status = status
         appModel.statusDetail = detail

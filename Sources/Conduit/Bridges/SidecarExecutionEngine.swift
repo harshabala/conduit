@@ -2,12 +2,18 @@ import Foundation
 import ConduitCore
 
 final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
+    typealias StreamOperation = @Sendable (
+        MessageRequestDTO,
+        @Sendable (RuntimeSSEEvent) async -> Void
+    ) async throws -> Void
+
     let id: String
 
     private let client: SidecarHTTPClient
     private let hermesCancellation: HermesRunCancellation?
     private let credentials: CredentialsDTO
     private let providerEngine: String?
+    private let streamOperation: StreamOperation?
     private let run = SidecarExecutionRun()
 
     init(
@@ -15,13 +21,15 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
         client: SidecarHTTPClient,
         hermesCancellation: HermesRunCancellation? = nil,
         credentials: CredentialsDTO,
-        providerEngine: String? = nil
+        providerEngine: String? = nil,
+        streamOperation: StreamOperation? = nil
     ) {
         self.id = id
         self.client = client
         self.hermesCancellation = hermesCancellation
         self.credentials = credentials
         self.providerEngine = providerEngine
+        self.streamOperation = streamOperation
     }
 
     func readiness() async -> EngineReadiness {
@@ -50,17 +58,23 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
             run.reserve(runID: request.runID)
             let sidecarRequest = sidecarRequest(from: request)
 
-            let task = Task { [client, hermesCancellation, run] in
+            let task = Task { [client, hermesCancellation, run, streamOperation] in
                 await emitter.emit(.preparing)
                 await emitter.emit(.thinking)
 
                 var retainCancellation = false
                 do {
-                    try await client.streamMessage(
-                        request: sidecarRequest
-                    ) { event in
+                    let eventHandler: @Sendable (RuntimeSSEEvent) async -> Void = { event in
                         guard let engineEvent = Self.engineEvent(for: event) else { return }
                         await emitter.emit(engineEvent)
+                    }
+                    if let streamOperation {
+                        try await streamOperation(sidecarRequest, eventHandler)
+                    } else {
+                        try await client.streamMessage(
+                            request: sidecarRequest,
+                            onEvent: eventHandler
+                        )
                     }
                     await emitter.finish(interruptIfNonterminal: true)
                 } catch is CancellationError {
@@ -118,7 +132,12 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
 
         guard let hermesCancellation else {
             await run.cancelTransport()
-            return .confirmedStopped
+            run.finish(retainingCancellation: true)
+            return CancellationResult(
+                status: .pending,
+                message: "Provider cancellation requested; remote execution is not confirmed.",
+                retryable: true
+            )
         }
 
         let result = await Self.resolveCancellation(

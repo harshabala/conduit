@@ -237,7 +237,8 @@ public struct EngineRunStateMachine: Sendable {
         case (.responding, .completed), (.awaitingApproval, .completed):
             return .completed
         case (.preparing, .failed), (.thinking, .failed),
-             (.responding, .failed), (.awaitingApproval, .failed):
+             (.responding, .failed), (.awaitingApproval, .failed),
+             (.cancelling, .failed):
             return .failed
         case (.preparing, .cancelling), (.thinking, .cancelling),
              (.responding, .cancelling), (.awaitingApproval, .cancelling):

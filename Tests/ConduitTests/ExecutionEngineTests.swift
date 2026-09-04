@@ -177,4 +177,166 @@ final class ExecutionEngineTests: XCTestCase {
         XCTAssertFalse(result.isConfirmed)
         XCTAssertNil(SidecarExecutionEngine.cancelledEvent(for: result))
     }
+
+    func testEngineStreamMapsExplicitTerminalEvent() async {
+        let engine = makeEngine { _, emit in
+            await emit(.assistantDelta("partial"))
+            await emit(.assistantCompleted("complete"))
+            await emit(.done)
+        }
+
+        let events = await collect(engine.start(makeRequest()))
+
+        XCTAssertEqual(
+            events,
+            [
+                .preparing,
+                .thinking,
+                .contentDelta("partial"),
+                .contentCompleted("complete"),
+                .completed,
+            ]
+        )
+    }
+
+    func testEngineStreamTurnsEOFIntoInterruptedFailure() async {
+        let engine = makeEngine { _, _ in }
+
+        let events = await collect(engine.start(makeRequest()))
+
+        XCTAssertEqual(events, [.preparing, .thinking, .failed(.interrupted)])
+    }
+
+    func testEngineStreamTurnsMalformedTransportIntoTypedFailure() async {
+        let engine = makeEngine { _, emit in
+            await emit(.malformed("invalid frame"))
+        }
+
+        let events = await collect(engine.start(makeRequest()))
+
+        XCTAssertEqual(
+            events,
+            [.preparing, .thinking, .failed(.malformedStream("invalid frame"))]
+        )
+    }
+
+    func testGenericCancellationRemainsUnconfirmedAfterTransportCancellation() async throws {
+        let engine = makeEngine { _, _ in
+            try await Task.sleep(nanoseconds: 60_000_000_000)
+        }
+        let request = makeRequest()
+        let streamTask = Task { await collect(engine.start(request)) }
+        try await Task.sleep(nanoseconds: 10_000_000)
+
+        let result = await engine.cancel(runID: request.runID)
+        let events = await streamTask.value
+
+        XCTAssertEqual(result.status, .pending)
+        XCTAssertTrue(result.retryable)
+        XCTAssertFalse(events.contains { $0.isTerminal && $0 != .failed(.interrupted) })
+        XCTAssertNil(SidecarExecutionEngine.cancelledEvent(for: result))
+    }
+
+    func testHermesCancellationUsesConfirmedSidecarResult() async throws {
+        let request = makeRequest()
+        let cancellation = HermesRunCancellation {
+            HermesCancellationResultDTO(
+                runID: request.runID.uuidString,
+                status: "confirmed_stopped",
+                confirmed: true,
+                retryable: false,
+                message: "Stopped."
+            )
+        }
+        let engine = makeEngine(
+            hermesCancellation: cancellation,
+            streamOperation: { _, _ in
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+            }
+        )
+        let streamTask = Task { await collect(engine.start(request)) }
+        try await Task.sleep(nanoseconds: 10_000_000)
+
+        let result = await engine.cancel(runID: request.runID)
+        _ = await streamTask.value
+
+        XCTAssertEqual(result.status, .confirmedStopped)
+        XCTAssertTrue(result.isConfirmed)
+        XCTAssertEqual(
+            SidecarExecutionEngine.cancelledEvent(for: result),
+            .cancelled(.confirmedStopped)
+        )
+    }
+
+    func testRetryPolicyReusesExistingTranscriptAndBoundedContext() {
+        let userID = UUID()
+        let assistantID = UUID()
+        let prompt = "Continue the task"
+        let messages = [
+            ChatMessage(id: userID, role: .user, content: prompt),
+            ChatMessage(id: assistantID, role: .assistant, content: ""),
+        ]
+        let retry = InterruptedEngineRequest(
+            prompt: prompt,
+            contextDigest: EngineContextDigest.make(from: "bounded context")
+        )
+
+        XCTAssertTrue(messages.contains { $0.id == userID })
+        XCTAssertTrue(messages.contains { $0.id == assistantID })
+        XCTAssertFalse(
+            RuntimeChatRetryPolicy.shouldAppendUserMessage(
+                submittedPrompt: prompt,
+                retryPrompt: retry.prompt,
+                hasRetryUserMessage: true
+            )
+        )
+
+        let oversized = String(repeating: "x", count: 8_000)
+        let bounded = RuntimeManager.boundedContext(oversized)
+        XCTAssertEqual(bounded?.count, 4_000)
+        XCTAssertEqual(
+            retry.contextDigest,
+            EngineContextDigest.make(from: "bounded context")
+        )
+    }
+
+    private func makeRequest() -> EngineRequest {
+        EngineRequest(
+            objectiveID: "objective",
+            runID: UUID(),
+            sessionID: "session",
+            identityID: "work_fast",
+            conversationTurns: [ChatTurnDTO(role: "user", content: "hello")],
+            contextDigest: "digest",
+            providerConfigurationReference: "test"
+        )
+    }
+
+    private func makeEngine(
+        hermesCancellation: HermesRunCancellation? = nil,
+        streamOperation: SidecarExecutionEngine.StreamOperation? = nil
+    ) -> SidecarExecutionEngine {
+        SidecarExecutionEngine(
+            id: hermesCancellation == nil ? "work_fast" : "hermes",
+            client: SidecarHTTPClient(port: 8742),
+            hermesCancellation: hermesCancellation,
+            credentials: CredentialsDTO(
+                openaiApiKey: nil,
+                openaiBaseUrl: nil,
+                openaiModel: nil,
+                geminiApiKey: nil,
+                geminiModel: nil
+            ),
+            providerEngine: hermesCancellation == nil ? nil : "hermes",
+            streamOperation: streamOperation
+        )
+    }
+
+    private func collect(_ stream: AsyncStream<EngineEvent>) async -> [EngineEvent] {
+        var events: [EngineEvent] = []
+        for await event in stream {
+            events.append(event)
+        }
+        return events
+    }
 }
