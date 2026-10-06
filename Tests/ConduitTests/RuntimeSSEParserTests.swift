@@ -41,4 +41,11 @@ final class LogRedactorTests: XCTestCase {
         XCTAssertFalse(out.contains("sk-abc"))
         XCTAssertTrue(out.contains("[REDACTED]"))
     }
+
+    func testRedactsGeminiStyleKey() {
+        let raw = "using AIzaSyAbcdEFGH1234567890"
+        let out = ConduitLog.redact(raw)
+        XCTAssertFalse(out.contains("AIzaSy"))
+        XCTAssertTrue(out.contains("[REDACTED]"))
+    }
 }
