@@ -291,11 +291,7 @@ final class AppModel: ObservableObject {
         hasCompletedOnboarding = true
         CredentialsStore.setOnboardingCompleted(true)
         // Prefer Chat when any identity is ready; otherwise land on Work with a next-step cue.
-        let anyIdentity =
-            identityConfigured(.workFast)
-            || identityConfigured(.deepWork)
-            || useHermesEngine
-            || selectedIdentity == .hermes
+        let anyIdentity = hasAnyIdentity || useHermesEngine || selectedIdentity == .hermes
         if anyIdentity {
             selectedTab = .chat
             actionFeedback = "Send a message to get started"
@@ -413,7 +409,7 @@ final class AppModel: ObservableObject {
 
     func newSession() {
         endCurrentSessionSummary()
-        let id = "ses_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
+        let id = CredentialsStore.mintSessionID()
         sessionID = id
         CredentialsStore.setSessionID(id)
         messages = []
