@@ -50,21 +50,16 @@ enum CredentialsStore {
         defaults.set(model.useHermesEngine, forKey: hermesEngineKey)
         defaults.set(model.hermesComputerUse, forKey: hermesCUKey)
 
-        if model.openaiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            try KeychainStore.shared.delete(account: .openai)
+        try persistAPIKey(model.openaiAPIKey, account: .openai)
+        try persistAPIKey(model.geminiAPIKey, account: .gemini)
+    }
+
+    private static func persistAPIKey(_ raw: String, account: KeychainAccount) throws {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            try KeychainStore.shared.delete(account: account)
         } else {
-            try KeychainStore.shared.set(
-                model.openaiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                account: .openai
-            )
-        }
-        if model.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            try KeychainStore.shared.delete(account: .gemini)
-        } else {
-            try KeychainStore.shared.set(
-                model.geminiAPIKey.trimmingCharacters(in: .whitespacesAndNewlines),
-                account: .gemini
-            )
+            try KeychainStore.shared.set(trimmed, account: account)
         }
     }
 
@@ -113,5 +108,9 @@ enum CredentialsStore {
 
     static func setSessionID(_ id: String, defaults: UserDefaults = .standard) {
         defaults.set(id, forKey: sessionKey)
+    }
+
+    static func mintSessionID() -> String {
+        "ses_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
     }
 }
