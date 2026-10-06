@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import ssl
 import sys
@@ -18,10 +19,10 @@ PROTOCOL_VERSION = "1.0"
 SIDECAR_VERSION = "0.2.1-secure"
 
 # Set via env CONDUIT_SIDECAR_TOKEN; empty = deny all non-health (dev override: CONDUIT_ALLOW_INSECURE=1)
-AUTH_TOKEN = __import__("os").environ.get("CONDUIT_SIDECAR_TOKEN", "")
-ALLOW_INSECURE = __import__("os").environ.get("CONDUIT_ALLOW_INSECURE", "") == "1"
+AUTH_TOKEN = os.environ.get("CONDUIT_SIDECAR_TOKEN", "")
+ALLOW_INSECURE = os.environ.get("CONDUIT_ALLOW_INSECURE", "") == "1"
 # Process identity for anti-hijack: app mints CONDUIT_SIDECAR_NONCE at spawn; health echoes it
-SIDECAR_NONCE = __import__("os").environ.get("CONDUIT_SIDECAR_NONCE", "")
+SIDECAR_NONCE = os.environ.get("CONDUIT_SIDECAR_NONCE", "")
 
 
 # Super engines (Hermes / CUA / Dayflow)
@@ -85,76 +86,98 @@ def http_json(method: str, url: str, headers: Dict[str, str], body: Optional[dic
     return urllib.request.urlopen(req, context=ctx, timeout=120)
 
 
-def stream_openai(messages: List[dict], creds: dict, wfile) -> str:
-    api_key = creds.get("openai_api_key") or ""
-    base = (creds.get("openai_base_url") or "https://api.openai.com/v1").rstrip("/")
-    model = creds.get("openai_model") or "gpt-4o-mini"
-    if not api_key:
-        wfile.write(sse("runtime.error", {"code": "missing_key", "message": "OpenAI-compatible API key not configured"}))
-        wfile.write(sse("done"))
-        return ""
+def _iter_sse_data(resp) -> Iterable[str]:
+    while True:
+        raw = resp.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", errors="replace").strip()
+        if not line or line.startswith(":"):
+            continue
+        if line.startswith("data:"):
+            yield line[5:].strip()
 
-    url = f"{base}/chat/completions"
-    body = {
-        "model": model,
-        "messages": messages,
-        "stream": True,
-    }
-    headers = {
-        "Content-Type": "application/json",
-        "Authorization": f"Bearer {api_key}",
-        "Accept": "text/event-stream",
-    }
-    full = []
-    try:
-        with http_json("POST", url, headers, body) as resp:
-            while True:
-                raw = resp.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or line.startswith(":"):
-                    continue
-                if line.startswith("data:"):
-                    data = line[5:].strip()
-                    if data == "[DONE]":
-                        break
-                    try:
-                        obj = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    choices = obj.get("choices") or []
-                    if not choices:
-                        continue
-                    delta = (choices[0].get("delta") or {}).get("content")
-                    if delta:
-                        full.append(delta)
-                        wfile.write(sse("assistant.delta", {"text": delta}))
-                        wfile.flush()
-    except urllib.error.HTTPError as e:
-        err = e.read().decode("utf-8", errors="replace")
-        wfile.write(sse("runtime.error", {"code": f"http_{e.code}", "message": redact(err)[:500]}))
-        wfile.write(sse("done"))
-        return ""
-    except Exception as e:
-        wfile.write(sse("runtime.error", {"code": "upstream", "message": redact(str(e))}))
-        wfile.write(sse("done"))
-        return ""
 
-    text = "".join(full)
+def _sse_fail(wfile, code: str, message: str) -> str:
+    wfile.write(sse("runtime.error", {"code": code, "message": message}))
+    wfile.write(sse("done"))
+    return ""
+
+
+def _sse_complete(wfile, chunks: List[str]) -> str:
+    text = "".join(chunks)
     wfile.write(sse("assistant.completed", {"text": text}))
     wfile.write(sse("done"))
     wfile.flush()
     return text
 
 
+def _stream_upstream(
+    url: str,
+    headers: Dict[str, str],
+    body: dict,
+    wfile,
+    on_obj,
+    *,
+    stop_on_done: bool,
+) -> str:
+    full: List[str] = []
+    try:
+        with http_json("POST", url, headers, body) as resp:
+            for data in _iter_sse_data(resp):
+                if stop_on_done and data == "[DONE]":
+                    break
+                if not data:
+                    continue
+                try:
+                    obj = json.loads(data)
+                except json.JSONDecodeError:
+                    continue
+                on_obj(obj, full)
+    except urllib.error.HTTPError as e:
+        err = e.read().decode("utf-8", errors="replace")
+        return _sse_fail(wfile, f"http_{e.code}", redact(err)[:500])
+    except Exception as e:
+        return _sse_fail(wfile, "upstream", redact(str(e)))
+    return _sse_complete(wfile, full)
+
+
+def stream_openai(messages: List[dict], creds: dict, wfile) -> str:
+    api_key = creds.get("openai_api_key") or ""
+    base = (creds.get("openai_base_url") or "https://api.openai.com/v1").rstrip("/")
+    model = creds.get("openai_model") or "gpt-4o-mini"
+    if not api_key:
+        return _sse_fail(wfile, "missing_key", "OpenAI-compatible API key not configured")
+
+    def on_obj(obj: dict, full: List[str]) -> None:
+        choices = obj.get("choices") or []
+        if not choices:
+            return
+        delta = (choices[0].get("delta") or {}).get("content")
+        if delta:
+            full.append(delta)
+            wfile.write(sse("assistant.delta", {"text": delta}))
+            wfile.flush()
+
+    return _stream_upstream(
+        f"{base}/chat/completions",
+        {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "text/event-stream",
+        },
+        {"model": model, "messages": messages, "stream": True},
+        wfile,
+        on_obj,
+        stop_on_done=True,
+    )
+
+
 def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
     api_key = creds.get("gemini_api_key") or ""
     model = creds.get("gemini_model") or "gemini-2.0-flash"
     if not api_key:
-        wfile.write(sse("runtime.error", {"code": "missing_key", "message": "Gemini API key not configured"}))
-        wfile.write(sse("done"))
-        return ""
+        return _sse_fail(wfile, "missing_key", "Gemini API key not configured")
 
     # Convert chat turns to Gemini contents
     contents = []
@@ -166,61 +189,35 @@ def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
         elif role == "user":
             contents.append({"role": "user", "parts": [{"text": text}]})
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:streamGenerateContent?alt=sse&key={api_key}"
-    )
-    body = {
-        "contents": contents,
-        "generationConfig": {"temperature": 0.4},
-    }
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-    }
-    full = []
-    try:
-        with http_json("POST", url, headers, body) as resp:
-            while True:
-                raw = resp.readline()
-                if not raw:
-                    break
-                line = raw.decode("utf-8", errors="replace").strip()
-                if not line or line.startswith(":"):
-                    continue
-                if line.startswith("data:"):
-                    data = line[5:].strip()
-                    if not data:
-                        continue
-                    try:
-                        obj = json.loads(data)
-                    except json.JSONDecodeError:
-                        continue
-                    cands = obj.get("candidates") or []
-                    if not cands:
-                        continue
-                    parts = ((cands[0].get("content") or {}).get("parts")) or []
-                    for part in parts:
-                        delta = part.get("text")
-                        if delta:
-                            full.append(delta)
-                            wfile.write(sse("assistant.delta", {"text": delta}))
-                            wfile.flush()
-    except urllib.error.HTTPError as e:
-        err = e.read().decode("utf-8", errors="replace")
-        wfile.write(sse("runtime.error", {"code": f"http_{e.code}", "message": redact(err)[:500]}))
-        wfile.write(sse("done"))
-        return ""
-    except Exception as e:
-        wfile.write(sse("runtime.error", {"code": "upstream", "message": redact(str(e))}))
-        wfile.write(sse("done"))
-        return ""
+    def on_obj(obj: dict, full: List[str]) -> None:
+        cands = obj.get("candidates") or []
+        if not cands:
+            return
+        parts = ((cands[0].get("content") or {}).get("parts")) or []
+        for part in parts:
+            delta = part.get("text")
+            if delta:
+                full.append(delta)
+                wfile.write(sse("assistant.delta", {"text": delta}))
+                wfile.flush()
 
-    text = "".join(full)
-    wfile.write(sse("assistant.completed", {"text": text}))
-    wfile.write(sse("done"))
-    wfile.flush()
-    return text
+    return _stream_upstream(
+        (
+            "https://generativelanguage.googleapis.com/v1beta/models/"
+            f"{model}:streamGenerateContent?alt=sse&key={api_key}"
+        ),
+        {
+            "Content-Type": "application/json",
+            "Accept": "text/event-stream",
+        },
+        {
+            "contents": contents,
+            "generationConfig": {"temperature": 0.4},
+        },
+        wfile,
+        on_obj,
+        stop_on_done=False,
+    )
 
 
 class Handler(BaseHTTPRequestHandler):
