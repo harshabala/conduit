@@ -108,6 +108,8 @@ enum RuntimeClientError: LocalizedError {
 /// Single actor for sidecar loopback HTTP: health, SSE chat, and Super REST.
 actor SidecarHTTPClient {
     private let session: URLSession
+    private let decoder = JSONDecoder()
+    private let encoder = JSONEncoder()
     private(set) var baseURL: URL
     private var authToken: String = ""
 
@@ -149,7 +151,7 @@ actor SidecarHTTPClient {
         guard http.statusCode == 200 else {
             throw RuntimeClientError.unhealthy
         }
-        return try JSONDecoder().decode(RuntimeHealth.self, from: data)
+        return try decoder.decode(RuntimeHealth.self, from: data)
     }
 
     func streamMessage(
@@ -162,7 +164,7 @@ actor SidecarHTTPClient {
         urlRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
         urlRequest.setValue("text/event-stream", forHTTPHeaderField: "Accept")
         applyAuth(&urlRequest)
-        urlRequest.httpBody = try JSONEncoder().encode(request)
+        urlRequest.httpBody = try encoder.encode(request)
 
         let (bytes, response) = try await session.bytes(for: urlRequest)
         if let http = response as? HTTPURLResponse {
@@ -199,12 +201,12 @@ actor SidecarHTTPClient {
     /// Health may still embed a nested `super` blob for probes; Super UI does not use it.
     func superStatus() async throws -> SuperStatusDTO {
         let data = try await data(path: "/v1/super/status")
-        return try JSONDecoder().decode(SuperStatusDTO.self, from: data)
+        return try decoder.decode(SuperStatusDTO.self, from: data)
     }
 
     func dayflowTimeline() async throws -> DayflowTimelineDTO {
         let data = try await data(path: "/v1/super/dayflow")
-        return try JSONDecoder().decode(DayflowTimelineDTO.self, from: data)
+        return try decoder.decode(DayflowTimelineDTO.self, from: data)
     }
 
     func installCUA() async throws -> [String: Any] {

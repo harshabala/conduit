@@ -96,12 +96,7 @@ final class RuntimeManager: ObservableObject {
         onlyIfWorking: Bool = false
     ) {
         appModel.isStreaming = false
-        if onlyIfWorking {
-            if appModel.status == .working {
-                appModel.status = status
-                appModel.statusDetail = detail
-            }
-        } else {
+        if !onlyIfWorking || appModel.status == .working {
             appModel.status = status
             appModel.statusDetail = detail
         }
