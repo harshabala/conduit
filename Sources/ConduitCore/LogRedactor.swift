@@ -12,6 +12,13 @@ public enum ConduitLog {
         logger.error("\(redact(message), privacy: .public)")
     }
 
+    private static let secretRegexes: [NSRegularExpression] = [
+        #"sk-[A-Za-z0-9_\-]{10,}"#,
+        #"AIza[0-9A-Za-z_\-]{10,}"#,
+        #"(?i)bearer\s+[A-Za-z0-9\-._~+/]+=*"#,
+        #"(?i)api[_-]?key[\"']?\s*[:=]\s*[\"']?[^\"'\s,]+"#
+    ].compactMap { try? NSRegularExpression(pattern: $0) }
+
     public static func redact(_ message: String) -> String {
         var out = message
         let patterns = [
