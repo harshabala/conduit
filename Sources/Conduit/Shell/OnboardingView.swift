@@ -364,12 +364,7 @@ struct OnboardingView: View {
     }
 
     private func skipConnect() {
-        // Keep Work Fast as default for Grok/OpenAI-compatible setup later
-        if !AppModel.onboardingIdentities.contains(appModel.selectedIdentity) {
-            appModel.selectedIdentity = .workFast
-        }
-        appModel.saveSettings()
-        appModel.onboardingStep = .ready
+        leaveConnect(pickingConfiguredIdentity: false)
     }
 
     private func advance() {
@@ -377,18 +372,24 @@ struct OnboardingView: View {
         case .welcome:
             appModel.onboardingStep = .connect
         case .connect:
-            if hasConnectKey {
-                if !appModel.identityConfigured(appModel.selectedIdentity),
-                   let ready = AppModel.onboardingIdentities.first(where: { appModel.identityConfigured($0) }) {
-                    appModel.selectedIdentity = ready
-                }
-            } else if !AppModel.onboardingIdentities.contains(appModel.selectedIdentity) {
-                appModel.selectedIdentity = .workFast
-            }
-            appModel.saveSettings()
-            appModel.onboardingStep = .ready
+            leaveConnect(pickingConfiguredIdentity: true)
         case .ready:
             appModel.completeOnboarding()
         }
+    }
+
+    /// Shared leave-path for Skip and Continue on Connect (save + Ready).
+    private func leaveConnect(pickingConfiguredIdentity: Bool) {
+        if pickingConfiguredIdentity, hasConnectKey {
+            if !appModel.identityConfigured(appModel.selectedIdentity),
+               let ready = AppModel.onboardingIdentities.first(where: { appModel.identityConfigured($0) }) {
+                appModel.selectedIdentity = ready
+            }
+        } else if !AppModel.onboardingIdentities.contains(appModel.selectedIdentity) {
+            // Keep Work Fast as default for Grok/OpenAI-compatible setup later
+            appModel.selectedIdentity = .workFast
+        }
+        appModel.saveSettings()
+        appModel.onboardingStep = .ready
     }
 }

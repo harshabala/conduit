@@ -48,10 +48,6 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         rebuildMenu()
     }
 
-    func menuWillOpen(_ menu: NSMenu) {
-        rebuildMenu()
-    }
-
     // MARK: - Menu build
 
     private func rebuildMenu() {

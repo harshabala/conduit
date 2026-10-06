@@ -7,8 +7,9 @@ import AppKit
 enum ConduitTheme {
     // MARK: - xAI palette (DESIGN.md)
 
-    /// Canvas #0a0a0a
-    static let canvas = Color(srgb: 0.039, g: 0.039, b: 0.039)
+    /// Canvas #0a0a0a (NSColor for AppKit chrome; SwiftUI Color wraps the same value)
+    static let canvasNSColor = NSColor(srgbRed: 0.039, green: 0.039, blue: 0.039, alpha: 1)
+    static let canvas = Color(nsColor: canvasNSColor)
     /// Canvas soft #1a1c20
     static let canvasSoft = Color(srgb: 0.102, g: 0.110, b: 0.125)
     /// Canvas card #191919

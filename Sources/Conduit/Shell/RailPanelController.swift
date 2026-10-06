@@ -83,7 +83,7 @@ final class RailPanelController {
         panel.isReleasedWhenClosed = false
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         // xAI near-black canvas chrome
-        panel.backgroundColor = NSColor(srgbRed: 0.039, green: 0.039, blue: 0.039, alpha: 1)
+        panel.backgroundColor = ConduitTheme.canvasNSColor
         panel.isOpaque = true
         panel.hasShadow = true
         panel.appearance = NSAppearance(named: .darkAqua)

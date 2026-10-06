@@ -385,20 +385,10 @@ struct WorkView: View {
         let active = step.status == .inProgress
         return HStack(alignment: .center, spacing: 8) {
             Menu {
-                Button("Pending") {
-                    appModel.updateStepStatus(stepID: step.id, status: .pending)
-                }
-                Button("In progress") {
-                    appModel.updateStepStatus(stepID: step.id, status: .inProgress)
-                }
-                Button("Done") {
-                    appModel.updateStepStatus(stepID: step.id, status: .done)
-                }
-                Button("Skipped") {
-                    appModel.updateStepStatus(stepID: step.id, status: .skipped)
-                }
-                Button("Blocked") {
-                    appModel.updateStepStatus(stepID: step.id, status: .blocked)
+                ForEach(PlanStepStatus.allCases, id: \.self) { status in
+                    Button(stepStatusLabel(status)) {
+                        appModel.updateStepStatus(stepID: step.id, status: status)
+                    }
                 }
             } label: {
                 Image(systemName: stepIcon(step.status))
