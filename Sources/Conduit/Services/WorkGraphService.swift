@@ -23,6 +23,20 @@ final class WorkGraphService {
         defaults.set(model.activeObjectiveID, forKey: activeObjectiveKey)
     }
 
+    /// Mutate the active objective in place. Returns false if none is selected/found.
+    @discardableResult
+    private func mutateActive(
+        on model: AppModel,
+        persist persistAfter: Bool = true,
+        _ body: (inout Objective) -> Void
+    ) -> Bool {
+        guard let id = model.activeObjectiveID,
+              let idx = model.objectives.firstIndex(where: { $0.id == id }) else { return false }
+        body(&model.objectives[idx])
+        if persistAfter { persist(on: model) }
+        return true
+    }
+
     @discardableResult
     func createObjective(on model: AppModel, title: String, outcome: String = "") -> Objective? {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -53,74 +67,69 @@ final class WorkGraphService {
     }
 
     func completeActiveObjective(on model: AppModel) {
-        guard let id = model.activeObjectiveID,
-              let idx = model.objectives.firstIndex(where: { $0.id == id }) else { return }
-        model.objectives[idx].status = .completed
-        model.objectives[idx].lastActiveAt = Date()
-        for i in model.objectives[idx].plan.steps.indices {
-            if model.objectives[idx].plan.steps[i].status == .pending
-                || model.objectives[idx].plan.steps[i].status == .inProgress {
-                model.objectives[idx].plan.steps[i].status = .skipped
+        guard mutateActive(on: model, persist: false, { obj in
+            obj.status = .completed
+            obj.lastActiveAt = Date()
+            for i in obj.plan.steps.indices {
+                if obj.plan.steps[i].status == .pending || obj.plan.steps[i].status == .inProgress {
+                    obj.plan.steps[i].status = .skipped
+                }
             }
-        }
-        model.objectives[idx].plan.bumpRevision()
+            obj.plan.bumpRevision()
+        }) else { return }
         endCurrentSessionSummary(on: model, persist: false)
         persist(on: model)
     }
 
     func abandonActiveObjective(on model: AppModel) {
-        guard let id = model.activeObjectiveID,
-              let idx = model.objectives.firstIndex(where: { $0.id == id }) else { return }
-        model.objectives[idx].status = .abandoned
+        guard mutateActive(on: model, persist: false, { obj in
+            obj.status = .abandoned
+        }) else { return }
         endCurrentSessionSummary(on: model, persist: false)
         persist(on: model)
     }
 
     func updateStepStatus(on model: AppModel, stepID: String, status: PlanStepStatus) {
-        guard let objID = model.activeObjectiveID,
-              let oIdx = model.objectives.firstIndex(where: { $0.id == objID }),
-              let sIdx = model.objectives[oIdx].plan.steps.firstIndex(where: { $0.id == stepID }) else { return }
-
-        model.objectives[oIdx].plan.steps[sIdx].status = status
-        // Ensure only one in-progress
-        if status == .inProgress {
-            for i in model.objectives[oIdx].plan.steps.indices where i != sIdx {
-                if model.objectives[oIdx].plan.steps[i].status == .inProgress {
-                    model.objectives[oIdx].plan.steps[i].status = .pending
+        var mutated = false
+        _ = mutateActive(on: model, persist: false) { obj in
+            guard let sIdx = obj.plan.steps.firstIndex(where: { $0.id == stepID }) else { return }
+            obj.plan.steps[sIdx].status = status
+            if status == .inProgress {
+                for i in obj.plan.steps.indices where i != sIdx {
+                    if obj.plan.steps[i].status == .inProgress {
+                        obj.plan.steps[i].status = .pending
+                    }
                 }
             }
-        }
-        // Auto-advance: if done, start next pending
-        if status == .done {
-            if let next = model.objectives[oIdx].plan.steps.firstIndex(where: { $0.status == .pending }) {
-                model.objectives[oIdx].plan.steps[next].status = .inProgress
+            if status == .done {
+                if let next = obj.plan.steps.firstIndex(where: { $0.status == .pending }) {
+                    obj.plan.steps[next].status = .inProgress
+                }
             }
+            obj.plan.bumpRevision()
+            obj.lastActiveAt = Date()
+            mutated = true
         }
-        model.objectives[oIdx].plan.bumpRevision()
-        model.objectives[oIdx].lastActiveAt = Date()
-        persist(on: model)
+        if mutated { persist(on: model) }
     }
 
     func regeneratePlan(on model: AppModel) {
-        guard let objID = model.activeObjectiveID,
-              let oIdx = model.objectives.firstIndex(where: { $0.id == objID }) else { return }
-        let title = model.objectives[oIdx].title
-        model.objectives[oIdx].plan = WorkPlan.seedPlan(for: title)
-        model.objectives[oIdx].plan.markFirstInProgress()
-        model.objectives[oIdx].plan.bumpRevision()
-        persist(on: model)
+        _ = mutateActive(on: model) { obj in
+            obj.plan = WorkPlan.seedPlan(for: obj.title)
+            obj.plan.markFirstInProgress()
+            obj.plan.bumpRevision()
+        }
     }
 
     func addCustomStep(on model: AppModel, _ description: String) {
-        guard let objID = model.activeObjectiveID,
-              let oIdx = model.objectives.firstIndex(where: { $0.id == objID }) else { return }
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        model.objectives[oIdx].plan.steps.append(
-            PlanStep.make(description: trimmed, owner: .user, risk: .r1Prepare)
-        )
-        model.objectives[oIdx].plan.bumpRevision()
-        persist(on: model)
+        _ = mutateActive(on: model) { obj in
+            obj.plan.steps.append(
+                PlanStep.make(description: trimmed, owner: .user, risk: .r1Prepare)
+            )
+            obj.plan.bumpRevision()
+        }
     }
 
     func linkSessionToObjective(on model: AppModel, objectiveID: String, persist: Bool = true) {
