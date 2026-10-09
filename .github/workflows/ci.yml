@@ -11,5 +11,7 @@ jobs:
         run: |
           swift build
           swift test
-      - name: Sidecar syntax
-        run: python3 -m py_compile Sidecar/conduit_runtime/server.py
+      - name: Sidecar syntax and stream tests
+        run: |
+          python3 -m py_compile Sidecar/conduit_runtime/server.py
+          python3 -m unittest discover -s Sidecar/conduit_runtime -p 'test_*.py' -v
