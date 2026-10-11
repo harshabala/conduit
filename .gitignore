@@ -61,3 +61,9 @@ vendor/
 # Local agent scratch (keep learnings tracked via .superstack if desired)
 .superpowers/sdd/
 .superpowers/brainstorm/
+*.tsbuildinfo
+.claude/launch.json
+.superpowers/
+data/app-state.json
+data/app-state.json.lock
+storage/logs/

@@ -28,7 +28,7 @@
 2. **Hermes computer-use must not bypass R2/R3 approvals** (Security + Code review)  
 3. **Send shows Stop but is disabled while streaming** (Apple / Impeccable)  
 4. **Hermes always “configured” in onboarding** (Impeccable)  
-5. **Remove hard-coded `/Users/harshabalakrishnan/...` paths** (Code review / Taste)  
+5. **Remove hard-coded `<local-path>` paths** (Code review / Taste)  
 6. **Focus-visible rings + reduced-motion on press/scroll** (Frontend / Emil / Brand)  
 7. **Demote Super out of primary tab order** (Apple / Impeccable / Taste)
 

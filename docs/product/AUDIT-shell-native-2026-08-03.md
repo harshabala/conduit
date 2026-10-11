@@ -2,7 +2,7 @@
 
 **Command:** `$impeccable audit.native`  
 **Date:** 2026-08-03  
-**Project:** `/Users/harshabalakrishnan/Documents/Projects/Conduit`  
+**Project:** `<local-path>`  
 **Target:** `Sources/Conduit/Shell/**` (+ skim `AppDelegate.swift`, `RailPanelController.swift`)  
 **Platform:** macOS agent app (LSUIElement floating rail) — scored against native checklist in `audit.native.md` / `ios.md` HIG patterns adapted to AppKit/SwiftUI macOS  
 **Mode:** Evaluate only — **no fixes implemented**

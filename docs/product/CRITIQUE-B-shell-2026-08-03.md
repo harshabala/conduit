@@ -11,8 +11,8 @@
 
 **Command:**
 ```bash
-cd /Users/harshabalakrishnan/Documents/Projects/Conduit && \
-  node /Users/harshabalakrishnan/.agents/skills/impeccable/scripts/detect.mjs --json Sources/Conduit/Shell 2>&1
+cd <local-path> && \
+  node <local-path> --json Sources/Conduit/Shell 2>&1
 ```
 
 | Field | Result |

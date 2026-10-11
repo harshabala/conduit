@@ -106,7 +106,7 @@ Welcome path already used `ConduitEyebrow` + regular display title.
 ## Verification
 
 ```bash
-cd /Users/harshabalakrishnan/Documents/Projects/Conduit && bash scripts/build.sh
+cd <local-path> && bash scripts/build.sh
 ```
 
 - **Status:** Build complete (release ~12s)
