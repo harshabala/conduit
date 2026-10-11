@@ -1,7 +1,7 @@
 # Conduit — Handoff / Context Document
 
 **Written:** 2026-08-07  
-**Owner / primary workspace:** `/Users/harshabalakrishnan/Documents/Projects/Conduit`  
+**Owner / primary workspace:** the repo root  
 **GitHub:** https://github.com/harshabala/Conduit  
 **Purpose of this file:** Give a new chat, agent, or collaborator full context without replaying the full session history.
 
@@ -111,7 +111,7 @@ python3 server.py (providers + super routes + redaction)
 **Requirements:** macOS 14+, Swift 5.9+, Python 3 (stdlib sidecar).
 
 ```bash
-cd /Users/harshabalakrishnan/Documents/Projects/Conduit
+cd <repo-root>
 ./scripts/build.sh          # release + package dist/Conduit.app + icons + optional cua/hermes bins
 open dist/Conduit.app
 # or
@@ -134,7 +134,7 @@ Also: `swift build -c release`
 
 | Item | State |
 |------|--------|
-| **Repo path** | `/Users/harshabalakrishnan/Documents/Projects/Conduit` |
+| **Repo path** | the repo root |
 | **Default branch** | `main` |
 | **Merged PR #1** | Pathfinder unify U1–U7 + brand icons + review fixes → **merged** to `main` (`6ca695f` tip of that line) |
 | **Open PR #2** | `pathfinder/residual-u5-u8` — residual cleanup U5–U8 + Pathfinder docs refresh |
@@ -232,7 +232,7 @@ Vault root: iCloud Obsidian Documents.
 
 ## 10. How to continue in a new agent session
 
-1. Open repo: `cd /Users/harshabalakrishnan/Documents/Projects/Conduit`
+1. Open repo: `cd <repo-root>`
 2. Read this handoff + `PRODUCT.md` + `AGENTS.md` + current `PATHFINDER-2026-08-04/00-features.md`
 3. Check git: `git status`, `git log -5 --oneline`, open PRs via `gh pr list`
 4. Prefer **pathfinder residual PR #2** if still open; else work from `main`
