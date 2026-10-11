@@ -247,7 +247,7 @@ Hermes already ships a research skill for LLM Wiki — reuse, don’t invent ano
 ## 7. Obsidian as system of record
 
 **Vault path (confirmed):**  
-`/Users/harshabalakrishnan/Library/Mobile Documents/iCloud~md~obsidian/Documents`
+`<local-path> Documents/iCloud~md~obsidian/Documents`
 
 **Existing top-level that Conduit should respect:**  
 `00 Inbox`, `01 Lists`, `Wiki`, `Work`, `My Projects`, `Sources`, `Conversations`, …

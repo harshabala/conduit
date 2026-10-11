@@ -319,19 +319,19 @@ Scale: **0** fail · **1** major problem · **2** minor / systemic friction · *
 
 ## Files reviewed
 
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/PRODUCT.md`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/DESIGN.md`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/brand.md`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/ConduitTheme.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/RailRootView.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/ChatView.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/WorkView.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/OnboardingView.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/ActionsView.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/SettingsView.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/SuperView.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/RailPanelController.swift`
-- `/Users/harshabalakrishnan/Documents/Projects/Conduit/Sources/Conduit/Shell/MenuBarController.swift`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
+- `<local-path>`
 
 ---
 
