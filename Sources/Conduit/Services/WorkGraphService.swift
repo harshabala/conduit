@@ -20,7 +20,17 @@ final class WorkGraphService {
     func persist(on model: AppModel) {
         store.saveObjectives(model.objectives)
         store.saveSessions(model.sessions)
+        // Single write site for active-objective default.
         defaults.set(model.activeObjectiveID, forKey: activeObjectiveKey)
+    }
+
+    /// Resolve active objective, apply mutation, bump plan revision, persist.
+    private func mutateActive(on model: AppModel, _ body: (inout Objective) -> Void) {
+        guard let objID = model.activeObjectiveID,
+              let oIdx = model.objectives.firstIndex(where: { $0.id == objID }) else { return }
+        body(&model.objectives[oIdx])
+        model.objectives[oIdx].plan.bumpRevision()
+        persist(on: model)
     }
 
     @discardableResult
@@ -45,7 +55,6 @@ final class WorkGraphService {
             model.objectives[idx].status = .active
         }
         linkSessionToObjective(on: model, objectiveID: id, persist: false)
-        defaults.set(id, forKey: activeObjectiveKey)
         if persist {
             self.persist(on: model)
         }
@@ -77,50 +86,47 @@ final class WorkGraphService {
     }
 
     func updateStepStatus(on model: AppModel, stepID: String, status: PlanStepStatus) {
+        // Pre-check step exists so we do not bump/persist on miss.
         guard let objID = model.activeObjectiveID,
               let oIdx = model.objectives.firstIndex(where: { $0.id == objID }),
-              let sIdx = model.objectives[oIdx].plan.steps.firstIndex(where: { $0.id == stepID }) else { return }
-
-        model.objectives[oIdx].plan.steps[sIdx].status = status
-        // Ensure only one in-progress
-        if status == .inProgress {
-            for i in model.objectives[oIdx].plan.steps.indices where i != sIdx {
-                if model.objectives[oIdx].plan.steps[i].status == .inProgress {
-                    model.objectives[oIdx].plan.steps[i].status = .pending
+              model.objectives[oIdx].plan.steps.contains(where: { $0.id == stepID }) else { return }
+        mutateActive(on: model) { obj in
+            guard let sIdx = obj.plan.steps.firstIndex(where: { $0.id == stepID }) else { return }
+            obj.plan.steps[sIdx].status = status
+            // Ensure only one in-progress
+            if status == .inProgress {
+                for i in obj.plan.steps.indices where i != sIdx {
+                    if obj.plan.steps[i].status == .inProgress {
+                        obj.plan.steps[i].status = .pending
+                    }
                 }
             }
-        }
-        // Auto-advance: if done, start next pending
-        if status == .done {
-            if let next = model.objectives[oIdx].plan.steps.firstIndex(where: { $0.status == .pending }) {
-                model.objectives[oIdx].plan.steps[next].status = .inProgress
+            // Auto-advance: if done, start next pending
+            if status == .done {
+                if let next = obj.plan.steps.firstIndex(where: { $0.status == .pending }) {
+                    obj.plan.steps[next].status = .inProgress
+                }
             }
+            obj.lastActiveAt = Date()
         }
-        model.objectives[oIdx].plan.bumpRevision()
-        model.objectives[oIdx].lastActiveAt = Date()
-        persist(on: model)
     }
 
     func regeneratePlan(on model: AppModel) {
-        guard let objID = model.activeObjectiveID,
-              let oIdx = model.objectives.firstIndex(where: { $0.id == objID }) else { return }
-        let title = model.objectives[oIdx].title
-        model.objectives[oIdx].plan = WorkPlan.seedPlan(for: title)
-        model.objectives[oIdx].plan.markFirstInProgress()
-        model.objectives[oIdx].plan.bumpRevision()
-        persist(on: model)
+        mutateActive(on: model) { obj in
+            let title = obj.title
+            obj.plan = WorkPlan.seedPlan(for: title)
+            obj.plan.markFirstInProgress()
+        }
     }
 
     func addCustomStep(on model: AppModel, _ description: String) {
-        guard let objID = model.activeObjectiveID,
-              let oIdx = model.objectives.firstIndex(where: { $0.id == objID }) else { return }
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        model.objectives[oIdx].plan.steps.append(
-            PlanStep.make(description: trimmed, owner: .user, risk: .r1Prepare)
-        )
-        model.objectives[oIdx].plan.bumpRevision()
-        persist(on: model)
+        mutateActive(on: model) { obj in
+            obj.plan.steps.append(
+                PlanStep.make(description: trimmed, owner: .user, risk: .r1Prepare)
+            )
+        }
     }
 
     func linkSessionToObjective(on model: AppModel, objectiveID: String, persist: Bool = true) {

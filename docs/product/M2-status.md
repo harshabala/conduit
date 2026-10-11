@@ -3,6 +3,9 @@
 **Date:** 2026-08-03  
 **Spec:** Product plan Milestone M2 · Epics E2 + E3
 
+**Current status:** Delivered in the native alpha; the release checklist covers
+the relaunch and Work Mode acceptance journey.
+
 ## Delivered
 
 ### E2 — Objective / plan / session

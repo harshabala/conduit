@@ -14,25 +14,12 @@ final class SuperPanelModel: ObservableObject {
     @Published var log: String = ""
     @Published var computerUsePrompt: String = "Describe the focused window and suggest the next work step."
 
-    /// Light port/token sync for Super REST. RuntimeManager owns mint + setAuthToken on start/restart;
-    /// never clear a good client token with an empty `runtimeAuthToken` (race before publish).
+    /// Super REST uses RuntimeManager's already-authenticated `sidecarClient`.
+    /// Do not re-sync port/token here (no empty-token overwrite).
     @MainActor
-    private func syncClient(_ client: SidecarHTTPClient, port: Int, token: String) async {
-        let currentPort = await client.baseURL.port
-        if currentPort != port {
-            await client.updatePort(port)
-        }
-        // Do not stomp RuntimeManager’s token with "" when AppModel has not published yet.
-        if !token.isEmpty {
-            await client.setAuthToken(token)
-        }
-    }
-
-    @MainActor
-    func refresh(client: SidecarHTTPClient, port: Int, token: String) async {
+    func refresh(client: SidecarHTTPClient) async {
         busy = true
         defer { busy = false }
-        await syncClient(client, port: port, token: token)
         do {
             let status = try await client.superStatus()
             hermesOK = status.hermes?.installed ?? false
@@ -40,7 +27,7 @@ final class SuperPanelModel: ObservableObject {
             cuaOK = status.cua?.installed ?? false
             dayflowOK = status.dayflow?.dbExists ?? false
             statusText = "Runtime ready"
-            await loadDayflow(client: client, port: port, token: token)
+            await loadDayflow(client: client)
         } catch {
             statusText = "Can't reach runtime. Restart from Settings."
             hermesOK = false
@@ -49,9 +36,8 @@ final class SuperPanelModel: ObservableObject {
     }
 
     @MainActor
-    func loadDayflow(client: SidecarHTTPClient, port: Int, token: String) async {
+    func loadDayflow(client: SidecarHTTPClient) async {
         do {
-            await syncClient(client, port: port, token: token)
             let tl = try await client.dayflowTimeline()
             cards = tl.cards ?? []
             dayflowOK = tl.ok == true
@@ -63,15 +49,14 @@ final class SuperPanelModel: ObservableObject {
     }
 
     @MainActor
-    func installCUA(client: SidecarHTTPClient, port: Int, token: String) async {
+    func installCUA(client: SidecarHTTPClient) async {
         busy = true
         log = "Installing computer-use driver…"
         defer { busy = false }
         do {
-            await syncClient(client, port: port, token: token)
             let result = try await client.installCUA()
             log = String(describing: result)
-            await refresh(client: client, port: port, token: token)
+            await refresh(client: client)
         } catch {
             log = "Computer-use driver install failed: \(error.localizedDescription)"
         }
@@ -80,8 +65,6 @@ final class SuperPanelModel: ObservableObject {
     @MainActor
     func runHermes(
         client: SidecarHTTPClient,
-        port: Int,
-        token: String,
         computerUse: Bool,
         appModel: AppModel
     ) async {
@@ -103,12 +86,14 @@ final class SuperPanelModel: ObservableObject {
         log = "Agent running…"
         defer { busy = false }
         do {
-            await syncClient(client, port: port, token: token)
-            let text = try await client.hermesChat(prompt: computerUsePrompt, computerUse: useCU)
+            var prompt = computerUsePrompt
+            if let preamble = appModel.workContextPreamble(focus: appModel.lastFocusContext) {
+                prompt =
+                    "[Conduit work context — use as background; do not invent facts beyond this]\n\(preamble)\n\n\(prompt)"
+            }
+            let text = try await client.hermesChat(prompt: prompt, computerUse: useCU)
             log = text
-            appModel.messages.append(
-                ChatMessage(role: .assistant, content: "[Agent]\n\(text)", objectiveID: appModel.activeObjectiveID)
-            )
+            appModel.appendAgentResult(prompt: computerUsePrompt, result: text)
         } catch {
             log = "Agent error: \(error.localizedDescription)"
         }
@@ -142,11 +127,7 @@ struct SuperView: View {
         }
         .background(ConduitTheme.bg)
         .task {
-            await panel.refresh(
-                client: runtime.sidecarClient,
-                port: appModel.runtimePort,
-                token: appModel.runtimeAuthToken
-            )
+            await panel.refresh(client: runtime.sidecarClient)
         }
     }
 
@@ -169,11 +150,7 @@ struct SuperView: View {
                 Spacer()
                 Button(panel.busy ? "…" : "Refresh") {
                     Task {
-                        await panel.refresh(
-                            client: runtime.sidecarClient,
-                            port: appModel.runtimePort,
-                            token: appModel.runtimeAuthToken
-                        )
+                        await panel.refresh(client: runtime.sidecarClient)
                     }
                 }
                 .font(.system(size: 11, weight: .regular))
@@ -232,11 +209,7 @@ struct SuperView: View {
                 if !panel.cuaOK {
                     ConduitSecondaryButton(title: panel.busy ? "Installing…" : "Install computer-use driver") {
                         Task {
-                            await panel.installCUA(
-                                client: runtime.sidecarClient,
-                                port: appModel.runtimePort,
-                                token: appModel.runtimeAuthToken
-                            )
+                            await panel.installCUA(client: runtime.sidecarClient)
                         }
                     }
                     .disabled(panel.busy || !panel.hermesOK)
@@ -251,8 +224,6 @@ struct SuperView: View {
                     Task {
                         await panel.runHermes(
                             client: runtime.sidecarClient,
-                            port: appModel.runtimePort,
-                            token: appModel.runtimeAuthToken,
                             computerUse: appModel.hermesComputerUse,
                             appModel: appModel
                         )
@@ -286,11 +257,7 @@ struct SuperView: View {
                     Spacer()
                     Button("Refresh") {
                         Task {
-                            await panel.loadDayflow(
-                                client: runtime.sidecarClient,
-                                port: appModel.runtimePort,
-                                token: appModel.runtimeAuthToken
-                            )
+                            await panel.loadDayflow(client: runtime.sidecarClient)
                         }
                     }
                     .font(.system(size: 11, weight: .regular))

@@ -3,6 +3,10 @@
 **Transport:** HTTP JSON over `http://127.0.0.1:<port>`  
 **Streaming:** Server-Sent Events on `POST /v1/message`  
 
+The app runtime defaults to port `8742`. The protocol smoke script uses isolated
+port `18742` by default so it cannot silently attach to a running Conduit app;
+pass a different port as the first script argument when running parallel smokes.
+
 ## Endpoints
 
 ### `GET /health` → `runtime.health`

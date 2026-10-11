@@ -1,22 +1,44 @@
 #!/usr/bin/env bash
 # Protocol smoke without live provider keys (expects missing_key error path).
+# Uses an isolated port by default so it never silently tests the app's live sidecar.
 # Uses CONDUIT_SIDECAR_TOKEN (mints if unset). Verifies 401 without token.
 set -euo pipefail
-PORT="${1:-8742}"
+PORT="${1:-18742}"
+if ! [[ "$PORT" =~ ^[0-9]+$ ]] || (( PORT < 1 || PORT > 65535 )); then
+  echo "FAIL: port must be an integer from 1 to 65535"
+  exit 2
+fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TOKEN="${CONDUIT_SIDECAR_TOKEN:-smoke-token-$(uuidgen | tr '[:upper:]' '[:lower:]')}"
 export CONDUIT_SIDECAR_TOKEN="$TOKEN"
 export CONDUIT_ALLOW_INSECURE=0
 
+PID_FILE="/tmp/conduit-smoke-sidecar-${PORT}.pid"
+LOG_FILE="/tmp/conduit-smoke-sidecar-${PORT}.log"
+
+cleanup() {
+  if [[ -f "$PID_FILE" ]]; then
+    kill "$(cat "$PID_FILE")" 2>/dev/null || true
+    rm -f "$PID_FILE"
+  fi
+}
+trap cleanup EXIT
+
 # Kill leftover on port if we own smoke pid
-if [[ -f /tmp/conduit-smoke-sidecar.pid ]]; then
-  kill "$(cat /tmp/conduit-smoke-sidecar.pid)" 2>/dev/null || true
-  rm -f /tmp/conduit-smoke-sidecar.pid
+if [[ -f "$PID_FILE" ]]; then
+  kill "$(cat "$PID_FILE")" 2>/dev/null || true
+  rm -f "$PID_FILE"
 fi
 
-python3 "$ROOT/Sidecar/conduit_runtime/server.py" --port "$PORT" >/tmp/conduit-smoke-sidecar.log 2>&1 &
-echo $! > /tmp/conduit-smoke-sidecar.pid
+python3 "$ROOT/Sidecar/conduit_runtime/server.py" --port "$PORT" >"$LOG_FILE" 2>&1 &
+echo $! > "$PID_FILE"
 sleep 0.6
+
+if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+  echo "FAIL: sidecar did not start on port $PORT"
+  sed -n '1,80p' "$LOG_FILE"
+  exit 1
+fi
 
 AUTH=(-H "Authorization: Bearer ${TOKEN}" -H "X-Conduit-Token: ${TOKEN}")
 
@@ -41,9 +63,3 @@ curl -sN --max-time 5 -X POST "http://127.0.0.1:${PORT}/v1/message" \
 
 echo
 echo "OK: smoke finished (token auth verified)"
-
-# Cleanup
-if [[ -f /tmp/conduit-smoke-sidecar.pid ]]; then
-  kill "$(cat /tmp/conduit-smoke-sidecar.pid)" 2>/dev/null || true
-  rm -f /tmp/conduit-smoke-sidecar.pid
-fi

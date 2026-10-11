@@ -61,6 +61,33 @@ echo "==> Built $APP"
 echo "    Run: open \"$APP\""
 echo "    Or:  \"$APP/Contents/MacOS/Conduit\""
 
+# Replace orphaned Conduit sidecars as well as the app process. A killed app can
+# leave its Python child listening on the default port, which would otherwise
+# make the fresh app attach to a stale unauthenticated runtime.
+stale_sidecar_pids="$(lsof -nP -iTCP:8742 -sTCP:LISTEN -t 2>/dev/null || true)"
+for pid in $stale_sidecar_pids; do
+  command_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
+  working_directory="$(lsof -p "$pid" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true)"
+  is_current_bundle=false
+  is_current_repo=false
+  is_relative_repo=false
+  if [[ "$command_line" == *"$APP/Contents/Resources/Sidecar/conduit_runtime/server.py"* ]]; then
+    is_current_bundle=true
+  fi
+  if [[ "$command_line" == *"$ROOT/Sidecar/conduit_runtime/server.py"* ]]; then
+    is_current_repo=true
+  fi
+  if [[ "$working_directory" == "$ROOT" && "$command_line" == *"Sidecar/conduit_runtime/server.py"* ]]; then
+    is_relative_repo=true
+  fi
+  if [[ "$is_current_bundle" == true || "$is_current_repo" == true || "$is_relative_repo" == true ]]; then
+    echo "==> Quitting stale Conduit sidecar pid=${pid}…"
+    kill "$pid" 2>/dev/null || true
+  else
+    echo "==> Port 8742 is held by an unrelated process; leaving pid=$pid alone"
+  fi
+done
+
 # Always replace the running app so the user is not left on a stale binary
 if pgrep -x Conduit >/dev/null 2>&1; then
   echo "==> Quitting running Conduit…"

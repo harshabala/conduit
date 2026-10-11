@@ -1,207 +1,155 @@
-# Pathfinder Duplication Report — Conduit
+# Pathfinder Duplication Report — Conduit (post-unify)
 
 **Date:** 2026-08-04  
-**Inputs:** `00-features.md`, `01-flowcharts/*`, Within-Feature + Cross-Feature subagents, live sources  
-**Scope:** Live app only (`Sources/Conduit`, `Sources/ConduitCore`, `Sidecar/`)  
-**Confidence:** high (0.90)
+**HEAD:** `6ca695f`  
+**Inputs:** Phase 1 flowcharts, Within + Cross subagents, live sources  
+**Prior pack:** `PATHFINDER-2026-08-04-pre-unify/` (pre SidecarHTTPClient / services)
 
 ---
 
-## How to read this
+## Resolved since pre-unify (not residual)
 
-- **Accidental** → unify in Phase 3 (one path, one helper, delete twin).
-- **Legitimate specialization** → keep separate; may still share a thin helper.
-- Every claim cites ≥2 `file:line` locations.
-
----
-
-## A. Cross-feature (highest leverage)
-
-### C1 · Dual HTTP clients + copy-paste auth — **accidental (auth)**
-
-| Location | Role |
-|----------|------|
-| `Bridges/RuntimeClient.swift:22-40`, `101-105` | Actor + `applyAuth` Bearer + `X-Conduit-Token` |
-| `Bridges/SuperClient.swift:83-104` | Parallel actor + identical `applyAuth` |
-| `Bridges/RuntimeManager.swift:32-36` | Mints token → RuntimeClient only |
-| `Shell/SuperView.swift:17-22` | Private SuperClient; reconfigures port/token per call |
-
-**Why diverged:** Chat needed SSE; Super needed JSON REST. Auth was duplicated instead of shared.  
-**Verdict:** SSE vs REST methods may stay; **auth/port/token base must be one**.
+| Cluster | Status |
+|---------|--------|
+| Dual RuntimeClient / SuperClient | **Unified** → `SidecarHTTPClient` |
+| Dual CU gate bodies | **Unified** → `ActionPipeline` require/consume |
+| Dual Hermes toggle policies | **Unified** → `HermesEngineControls` + setters |
+| Twin JSON store boilerplate | **Unified** → `AppSupportJSON` |
+| ActionPolicy unused | **Wired** into `ConduitAction.propose` |
+| Pure title-match CU (primary) | **Typed** `.computerUseConsent` (+ legacy fallback) |
+| Multiplex `statusDetail` for actions | **Split** → `actionFeedback` / `settingsFlash` |
+| Double execute / empty Super token / health hijack | **Fixed** in review-fix pass |
 
 ---
 
-### C2 · Dual Hermes paths (Chat SSE vs Super one-shot) — **mixed**
+## A. Cross-feature residual (accidental first)
 
-| Location | Role |
-|----------|------|
-| `RuntimeManager.swift:101-173` | Chat: history + preamble + `engine=hermes` + SSE |
-| `RuntimeClient.swift:60-98` | `POST /v1/message` |
-| `server.py:369-397` | Hermes branch → `hermes_chat` + fake deltas |
-| `SuperView.swift:86-108` | Super one-shot |
-| `SuperClient.swift:128-137` | `POST /v1/super/hermes/chat` |
-| `server.py:339-348` | JSON hermes chat |
-| `super_engines.py:167` | Shared CLI engine |
+### R1 · Dual Hermes dispatch (Chat SSE vs Super JSON) — **mixed**
 
-**Verdict:** Stream vs batch UX is **legitimate**. Dual preflight / dual history write is **accidental**.
+| Sites |
+|-------|
+| `RuntimeManager.swift:122-194` Chat SSE + history |
+| `SuperView.swift:81-114` Super one-shot |
+| `server.py:343-353` vs `374-401` both → `hermes_chat` |
 
----
+**Verdict:** Stream vs batch UX **legitimate**. Dual history/preamble and fake-SSE vs JSON **accidental**.
 
-### C3 · Dual CU approval gates — **accidental (gates)**
+### R2 · Super bypasses transcript helpers — **accidental**
 
-| Location | Role |
-|----------|------|
-| `RuntimeManager.swift:109-131` | Chat CU gate + consume flag |
-| `SuperView.swift:87-94` | Super CU gate |
-| `AppModel.swift:335-354` | `proposeComputerUseApproval` |
-| `AppModel.swift:595-605` | Approve: title `"computer use"` → flag; **tab → `.chat`** |
-| `AppModel.swift:632-638` | Reject clears flag |
+| Sites |
+|-------|
+| `SuperView.swift:109-111` raw `messages.append` |
+| `AppModel.swift:394-411` structured chat helpers |
 
-**Verdict:** One-shot R3 model is fine; **inline dual gate + title-string match + always-Chat tab are accidental**.
+### R3 · AppModel still fat façade — **mixed**
 
----
+| Sites |
+|-------|
+| `AppModel.swift:120-182` all domain `@Published` |
+| Services mutate via `on model:` |
 
-### C4 · AppModel god-object — **mixed**
+**Verdict:** Single observation root **legitimate**; residual draft/convenience bag **accidental**.
 
-| Location | Role |
-|----------|------|
-| `AppModel.swift:120-165` | All `@Published` surface |
-| Work/actions/settings/onboarding methods | `274+`, `360+`, `552+`, `303+` |
-| Mutated by F1–F8 UIs and RuntimeManager | See flowcharts |
+### R4 · Dual secret redaction + CU “redact” = truncate — **mixed**
 
-**Verdict:** Single `ObservableObject` composition root is **legitimate** for LSUIElement rail. Unbounded domain methods (work, actions, credentials, CU) on the UI model are **accidental accretion**.
+| Sites |
+|-------|
+| `LogRedactor.swift:15-29` (includes `api_key=`) |
+| `server.py:56-67` (missing `api_key=` pattern) |
+| `ActionPipeline.swift:31-35` truncate 120, not scrub |
 
----
+### R5 · Dual SSE stream helpers OpenAI/Gemini — **accidental**
 
-### C5 · Triple persistence + store clones — **mixed**
+| Sites |
+|-------|
+| `server.py:88-148` `stream_openai` |
+| `server.py:151-223` `stream_gemini` |
 
-| Pattern | Locations |
-|---------|-----------|
-| Keychain | `KeychainStore.swift:16-68`; `AppModel.swift:238-239`, `274-293` |
-| UserDefaults (AppModel) | `AppModel.swift:167-178`, `227-249`, `274-281` |
-| JSON objectives/sessions | `ObjectiveStore.swift:20-55` |
-| JSON action audit | `ActionStore.swift:3-38` |
-| FocusSensor side-channel UD | `FocusSensor.swift:38-43` |
-| `persistWorkGraph` multiplex | `AppModel.swift:265-269` (writes work **and** actions) |
+### R6 · Dual super-status decode — **accidental**
 
-**Verdict:** Keychain vs prefs vs domain JSON is **legitimate**. Twin JSON store scaffolding + FocusSensor bypass + misnamed `persistWorkGraph` are **accidental**.
+| Sites |
+|-------|
+| `SidecarHTTPClient.swift:198-207` health nest then `/v1/super/status` |
+| `server.py:267-281` + `313-314` |
 
----
+### R7 · Super per-call syncClient — **accidental residual**
 
-### C6 · Dual `saveSettings` policies — **accidental**
+| Sites |
+|-------|
+| `SuperView.swift:20-28, 35, 54, 71, 106` |
 
-| Location | Behavior |
-|----------|----------|
-| `SettingsView.swift:71-77` | Explicit Save |
-| `SettingsView.swift:14-18` | Hermes toggles **no** auto-save |
-| `SuperView.swift:216, 223` | Same toggles **auto** `saveSettings` |
-| `OnboardingView.swift:371, 388` | Save on connect/skip |
+Empty-token guard **legitimate**; re-plumbing every call **accidental**.
 
-**Verdict:** Same prefs, two commit policies — unify.
+### R8 · Legacy CU openApp predicate — **transitional accidental**
 
----
+| Sites |
+|-------|
+| `ActionPipeline.swift:45-52` |
 
-### C7 · Status / error multiplex — **accidental (bus)**
+### R9 · Super statusText island — **mixed**
 
-| Surface | Location |
-|---------|----------|
-| `status` / `statusDetail` | `AppModel.swift:121-122`; written by RuntimeManager, actions, settings, Super |
-| Super `statusText` / `log` | `SuperView.swift:6, 14, 44-50` (disconnected) |
-| Menu / rail / Settings / Onboarding | `MenuBarController.swift:60-66`; `RailRootView.swift:162-166`; `SettingsView.swift:54-59` |
+| Sites |
+|-------|
+| `SuperView.swift:6-14` vs `AppModel.status` |
 
-**Verdict:** Super engine pills are legitimate; one free-form `statusDetail` bus + parallel Super string is accidental.
+### R10 · AX focused-window boilerplate — **mixed**
 
----
+| Sites |
+|-------|
+| `FocusSensor.swift:95-119` |
+| `WorkModeController.swift:103-154` |
+| `ActionExecutor.swift:112-133` |
 
-### C8 · Dual health / super-status decode — **accidental (triple path)**
+### R11 · Dual session-ID mint — **accidental**
 
-| Path | Location |
-|------|----------|
-| Typed RuntimeClient health | `RuntimeClient.swift:43-57` |
-| Health loop | `RuntimeManager.swift:47-52`, `268-307` |
-| Super manual `/health` parse | `SuperView.swift:31-47` |
-| Typed `superStatus()` unused by UI | `SuperClient.swift:106-116` |
-| Server nest + dedicated | `server.py:265-277`, `309-310` |
+| Sites |
+|-------|
+| `CredentialsStore.swift:100-107` |
+| `AppModel.swift:414-418` |
 
-**Verdict:** Coarse vs fine health OK; three client decode paths not OK.
+### R12 · Dual error taxonomy on SidecarHTTPClient — **accidental**
 
----
+| Sites |
+|-------|
+| `RuntimeClientError` vs Super `URLError`/`NSError` in same actor |
 
-### C9 · Dual Hermes toggle UI (Settings + Super) — **accidental**
+### Legitimate multi-surface (do not unify)
 
-| Location |
-|----------|
-| `SettingsView.swift:14-18` |
-| `SuperView.swift:212-223`, `248-253` |
+- Approval banner + Actions cards + menu entry
+- Keychain explicit Save vs Hermes auto-persist
+- Process-split redaction (if patterns stay synced)
 
 ---
 
-### C10 · Dual chat transcript writers — **accidental (bypass)**
+## B. Within-feature (high leverage)
 
-| Location | Role |
-|----------|------|
-| `RuntimeManager.swift:118-120` + `AppModel.swift:517-523` | Structured helpers |
-| `SuperView.swift:103-105` | Raw `messages.append("[Agent]…")` no user turn |
-
----
-
-### C11 · Dual log redaction — **legitimate process split / drift risk**
-
-| Location |
-|----------|
-| `LogRedactor.swift:15-29` |
-| `server.py:54-65` `SECRET_PATTERNS` |
-
----
-
-### C12 · Multi approval UIs — **legitimate specialization**
-
-| Location |
-|----------|
-| `RailRootView.swift:66-99` banner |
-| `ActionsView.swift:10-17` cards |
-| `MenuBarController.swift:81-88` menu entry |
-
-Keep multi-surface; ensure single hub methods only (already true).
+| ID | Feature | Concern | Sites |
+|----|---------|---------|-------|
+| W1 | F1 | Dual menu rebuild hooks | `MenuBarController.swift:47-53` |
+| W2 | F1 | Panel NSColor vs theme canvas | `RailPanelController.swift:86-87`, `ConduitTheme.swift:10-11` |
+| W3 | F2 | skipConnect ≈ advance connect leave | `OnboardingView.swift:366-389` |
+| W4 | F3 | Active-objective mutate boilerplate | `WorkGraphService.swift:79-123` |
+| W5 | F3 | Nested persist flags | `WorkGraphService.swift:33-51,126-142` |
+| W6 | F5 | stream_openai/gemini | `server.py:88-223` |
+| W7 | F5 | health vs data GET twin | `SidecarHTTPClient.swift:138-153,234-242` |
+| W8 | F6 | execute success/fail twin finalize | `ActionPipeline.swift:261-284` |
+| W9 | F6 | bind valid hash check ×2 | `ActionPipeline.swift:108-136` |
+| W10 | F8 | Keychain openai/gemini twin | `CredentialsStore.swift:53-67` |
+| W11 | F8 | CU bind clear ×3 | CredentialsStore load, ActionPipeline, AppModel setter |
 
 ---
 
-## B. Within-feature (consolidate if cheap)
+## C. Ranked residual for Phase 3
 
-| ID | Feature | Concern | Sites | Consolidate? |
-|----|---------|---------|-------|--------------|
-| W1 | F1 | Menu rebuild on both `menuNeedsUpdate` + `menuWillOpen` | `MenuBarController.swift:47-52` | Yes — one hook |
-| W2 | F1 | Panel NSColor vs `ConduitTheme.canvas` | `RailPanelController.swift:87`, `ConduitTheme.swift:11` | Yes — shared RGB |
-| W3 | F2 | skipConnect vs advance(.connect) leave path | `OnboardingView.swift:366-389` | Yes |
-| W4 | F3 | Plan mutate + bump + persist boilerplate | `AppModel.swift:412-456` | Yes |
-| W5 | F3 | Nested multi-persist create/resume | `AppModel.swift:360-385`, `459-470` | Yes |
-| W6 | F3 | seed first step inProgress twice | `AppModel.swift:363-368`, `441-444` | Yes |
-| W7 | F4 | AX focused window in sensor + work mode | `FocusSensor.swift:95-102`, `WorkModeController.swift:103-141` | Yes |
-| W8 | F5 | `stream_openai` / `stream_gemini` loop | `server.py:86-221` | Yes |
-| W9 | F5 | finish stream state 4 ways | `RuntimeManager.swift:77-206` | Yes |
-| W10 | F6 | `ActionPolicy` unused; inline in propose | `ActionDomain.swift:126-132`, `149-160` | Yes — wire or delete |
-| W11 | F6 | CU title string match | `AppModel.swift:595`, `632` | Yes — typed flag/kind |
-| W12 | F7 | configure port/token every Super call | `SuperView.swift:20-100` | Yes |
-| W13 | F8 | OpenAI/Gemini Keychain write twin | `AppModel.swift:284-292` | Yes |
+1. Chat/Super Hermes: shared transcript write + optional preamble (keep dual UX)
+2. Server `stream_*` shared loop
+3. Sync SECRET_PATTERNS (+ rename CU truncate)
+4. One superStatus path + one client error type
+5. Super methods drop per-call port/token plumbing
+6. Session mint single helper
+7. WorkGraph mutateActive + single persist ownership
+8. AX window helper; menu single rebuild; theme NSColor
+9. Drop legacy CU openApp match after migration window
+10. Further AppModel thin (optional)
 
----
-
-## C. Ranked accidental clusters for unification
-
-1. **Sidecar HTTP base** — one auth/port/token client; SSE + REST methods.
-2. **Hermes preflight** — one CU gate + configured check; Chat stream and Super batch call it.
-3. **CU consent model** — typed action (not title match); approve returns to origin tab.
-4. **Settings commit policy** — one rule for Hermes toggles (+ optional shared control).
-5. **JSON store helper + rename persist** — shared Application Support writer; split work vs action persist names.
-6. **Status channels** — stop overwriting one `statusDetail` for runtime/actions/settings.
-7. **AppModel deepening** — extract WorkGraph / ActionPipeline / Credentials as services; keep thin façade.
-
-**Out of unification (legitimate):** multi approval surfaces; Keychain vs UD vs domain JSON media types; Super engine pills vs coarse runtime health; Hermes stream vs batch UX; dual-process redaction (sync patterns only).
-
----
-
-## Gaps
-
-- Intent “why diverged” partly inferred from structure.
-- Line numbers are 2026-08-04 snapshot.
-- No automated clone detection; structural only.
+**Confidence:** 0.89 overall

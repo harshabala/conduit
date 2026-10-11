@@ -30,7 +30,7 @@ Or:
 ./scripts/run.sh
 ```
 
-## First-run journey (M1 acceptance)
+## First-run journey
 
 1. Launch Conduit — menu bar bolt + rail open.
 2. Complete **onboarding** (Welcome → Connect a model → Ready).
@@ -38,7 +38,8 @@ Or:
    - **Work Fast** — OpenAI (or OpenRouter/Grok with matching base URL)
    - **Deep Work** — Gemini
 4. Start chatting — streamed reply in the rail.
-5. Quit and reopen — keys (Keychain) and onboarding completion persist.
+5. Work tab — create an objective, choose a work app, and continue the session.
+6. Quit and reopen — keys (Keychain), objectives, sessions, and onboarding completion persist.
 
 To replay onboarding: **Settings → Show onboarding again**.
 
@@ -86,7 +87,12 @@ Sidecar: `Sidecar/conduit_runtime/server.py` on `127.0.0.1:8742`.
 | M2 Objective Work Mode | **Done** — Work tab, plans, tiling, focus sensing |
 | M3 Safe execution | **Done** — Actions tab, approvals, audit |
 | **Super forks** | **Done** — Hermes + Dayflow + CUA in vendor/ + Super tab |
-| M4 Durable continuity | Later (Obsidian/QMD) |
+| M4 Durable continuity | **Not shipped** — Obsidian/QMD design and integration remain separate work |
+
+## Alpha verification
+
+Run the repeatable local gate in
+[`docs/product/alpha-release-checklist.md`](docs/product/alpha-release-checklist.md).
 
 ## License
 

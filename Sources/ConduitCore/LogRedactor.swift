@@ -18,7 +18,7 @@ public enum ConduitLog {
             #"sk-[A-Za-z0-9_\-]{10,}"#,
             #"AIza[0-9A-Za-z_\-]{10,}"#,
             #"(?i)bearer\s+[A-Za-z0-9\-._~+/]+=*"#,
-            #"(?i)api[_-]?key[\"']?\s*[:=]\s*[\"']?[^\"'\s,]+"#
+            #"(?i)api[_-]?key[\"']?\s*[:=]\s*[\"']?[^\"'\s,]+[\"']?"#
         ]
         for pattern in patterns {
             if let regex = try? NSRegularExpression(pattern: pattern) {

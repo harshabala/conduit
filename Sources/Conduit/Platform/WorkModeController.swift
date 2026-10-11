@@ -101,11 +101,7 @@ final class WorkModeController: ObservableObject {
     }
 
     private static func frameOfFrontWindow(pid: pid_t) -> CGRect? {
-        let appEl = AXUIElementCreateApplication(pid)
-        var window: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &window) == .success,
-              let window else { return nil }
-        let win = window as! AXUIElement
+        guard let win = AXHelpers.focusedWindow(pid: pid) else { return nil }
         var posRef: CFTypeRef?
         var sizeRef: CFTypeRef?
         AXUIElementCopyAttributeValue(win, kAXPositionAttribute as CFString, &posRef)
@@ -127,18 +123,17 @@ final class WorkModeController: ObservableObject {
     @discardableResult
     private static func setFrontWindowFrame(pid: pid_t, frame: CGRect) -> Bool {
         guard AXIsProcessTrusted() else { return false }
-        let appEl = AXUIElementCreateApplication(pid)
-        var window: CFTypeRef?
-        // Prefer main/focused window
-        if AXUIElementCopyAttributeValue(appEl, kAXFocusedWindowAttribute as CFString, &window) != .success {
+        let win: AXUIElement
+        if let focused = AXHelpers.focusedWindow(pid: pid) {
+            win = focused
+        } else {
+            let appEl = AXUIElementCreateApplication(pid)
             var windows: CFTypeRef?
             guard AXUIElementCopyAttributeValue(appEl, kAXWindowsAttribute as CFString, &windows) == .success,
                   let arr = windows as? [AXUIElement],
                   let first = arr.first else { return false }
-            window = first
+            win = first
         }
-        guard let window else { return false }
-        let win = window as! AXUIElement
 
         // AX position is top-left relative to main display in many apps; convert from Cocoa bottom-left visible frame.
         let screen = NSScreen.main?.frame ?? .zero

@@ -7,8 +7,14 @@ import AppKit
 enum ConduitTheme {
     // MARK: - xAI palette (DESIGN.md)
 
+    /// Shared canvas sRGB component (0.039 ≈ #0a0a0a) for SwiftUI Color + AppKit NSColor.
+    static let canvasSRGB: CGFloat = 0.039
     /// Canvas #0a0a0a
-    static let canvas = Color(srgb: 0.039, g: 0.039, b: 0.039)
+    static let canvas = Color(srgb: canvasSRGB, g: canvasSRGB, b: canvasSRGB)
+    /// AppKit twin of `canvas` (panel chrome, etc.).
+    static var canvasNSColor: NSColor {
+        NSColor(srgbRed: canvasSRGB, green: canvasSRGB, blue: canvasSRGB, alpha: 1)
+    }
     /// Canvas soft #1a1c20
     static let canvasSoft = Color(srgb: 0.102, g: 0.110, b: 0.125)
     /// Canvas card #191919
