@@ -60,3 +60,4 @@ vendor/
 
 # Local agent scratch (keep learnings tracked via .superstack if desired)
 .superpowers/sdd/
+.superpowers/brainstorm/
