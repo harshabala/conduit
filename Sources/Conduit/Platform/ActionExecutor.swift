@@ -72,6 +72,10 @@ enum ActionExecutor {
               scheme == "http" || scheme == "https" || scheme == "mailto" else {
             throw ActionExecutorError.invalidPayload
         }
+        // Block obvious file: and shell-like schemes
+        if scheme == "file" || scheme == "javascript" {
+            throw ActionExecutorError.blocked("Scheme not allowed: \(scheme)")
+        }
         NSWorkspace.shared.open(url)
         return "Opened URL \(s)"
     }
