@@ -109,8 +109,4 @@ enum CredentialsStore {
     static func setSessionID(_ id: String, defaults: UserDefaults = .standard) {
         defaults.set(id, forKey: sessionKey)
     }
-
-    static func mintSessionID() -> String {
-        "ses_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(12))"
-    }
 }
