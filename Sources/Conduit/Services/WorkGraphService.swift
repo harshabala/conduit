@@ -62,24 +62,25 @@ final class WorkGraphService {
     }
 
     func completeActiveObjective(on model: AppModel) {
-        guard mutateActive(on: model, persist: false, { obj in
-            obj.status = .completed
-            obj.lastActiveAt = Date()
-            for i in obj.plan.steps.indices {
-                if obj.plan.steps[i].status == .pending || obj.plan.steps[i].status == .inProgress {
-                    obj.plan.steps[i].status = .skipped
-                }
+        guard let id = model.activeObjectiveID,
+              let idx = model.objectives.firstIndex(where: { $0.id == id }) else { return }
+        model.objectives[idx].status = .completed
+        model.objectives[idx].lastActiveAt = Date()
+        for i in model.objectives[idx].plan.steps.indices {
+            if model.objectives[idx].plan.steps[i].status == .pending
+                || model.objectives[idx].plan.steps[i].status == .inProgress {
+                model.objectives[idx].plan.steps[i].status = .skipped
             }
-            obj.plan.bumpRevision()
-        }) else { return }
+        }
+        model.objectives[idx].plan.bumpRevision()
         endCurrentSessionSummary(on: model, persist: false)
         persist(on: model)
     }
 
     func abandonActiveObjective(on model: AppModel) {
-        guard mutateActive(on: model, persist: false, { obj in
-            obj.status = .abandoned
-        }) else { return }
+        guard let id = model.activeObjectiveID,
+              let idx = model.objectives.firstIndex(where: { $0.id == id }) else { return }
+        model.objectives[idx].status = .abandoned
         endCurrentSessionSummary(on: model, persist: false)
         persist(on: model)
     }
