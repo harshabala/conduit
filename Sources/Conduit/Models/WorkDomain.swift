@@ -279,8 +279,19 @@ struct AppFocusEvent: Codable, Equatable, Identifiable {
     var secureFieldActive: Bool
 
     init(bundleID: String, appName: String, windowTitle: String, secureFieldActive: Bool) {
-        self.id = UUID().uuidString
-        self.at = Date()
+        self.init(
+            id: UUID().uuidString,
+            at: Date(),
+            bundleID: bundleID,
+            appName: appName,
+            windowTitle: windowTitle,
+            secureFieldActive: secureFieldActive
+        )
+    }
+
+    init(id: String, at: Date, bundleID: String, appName: String, windowTitle: String, secureFieldActive: Bool) {
+        self.id = id
+        self.at = at
         self.bundleID = bundleID
         self.appName = appName
         self.windowTitle = windowTitle

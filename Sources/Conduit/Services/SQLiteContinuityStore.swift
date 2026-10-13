@@ -231,6 +231,7 @@ actor SQLiteContinuityStore: ContinuityStore {
     private static func migrate(_ database: OpaquePointer) throws {
         try execute(database, sql: "BEGIN IMMEDIATE TRANSACTION")
         do {
+            let recordsExisted = try tableExists(database, named: "continuity_records")
             try execute(database, sql: "CREATE TABLE IF NOT EXISTS schema_meta(version INTEGER NOT NULL)")
             let version = try schemaVersion(database)
             if let version, version != 1 && version != currentSchemaVersion {
@@ -250,7 +251,7 @@ actor SQLiteContinuityStore: ContinuityStore {
                 )
                 """
             )
-            if version == 1 {
+            if version == 1 || (version == nil && recordsExisted) {
                 let columns = try recordsSchemaColumns(database)
                 if !columns.contains("expires_at") {
                     try execute(database, sql: "ALTER TABLE continuity_records ADD COLUMN expires_at REAL")
@@ -285,6 +286,18 @@ actor SQLiteContinuityStore: ContinuityStore {
             if let error = error as? ContinuityStoreError { throw error }
             throw ContinuityStoreError.migrationFailed(message: error.localizedDescription)
         }
+    }
+
+    private static func tableExists(_ database: OpaquePointer, named name: String) throws -> Bool {
+        let sql = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ? LIMIT 1"
+        let statement = try prepare(database, sql: sql)
+        defer { sqlite3_finalize(statement) }
+        try bind(name, at: 1, to: statement)
+        let result = sqlite3_step(statement)
+        guard result == SQLITE_ROW || result == SQLITE_DONE else {
+            throw stepError(database, sql: sql, code: result)
+        }
+        return result == SQLITE_ROW
     }
 
     private static func validateRecordsSchema(_ database: OpaquePointer) throws {
@@ -514,6 +527,23 @@ final class SQLiteContinuityWriter {
                 try SQLiteContinuityStore.bind(key, at: 1, to: statement)
                 try SQLiteContinuityStore.bind(value, at: 2, to: statement)
             }
+        }
+    }
+
+    func metadataValue(for key: String) throws -> String? {
+        try withActive {
+            let sql = "SELECT value FROM continuity_metadata WHERE key = ? LIMIT 1"
+            let statement = try SQLiteContinuityStore.prepare(database, sql: sql)
+            defer { sqlite3_finalize(statement) }
+            try SQLiteContinuityStore.bind(key, at: 1, to: statement)
+            let result = sqlite3_step(statement)
+            guard result == SQLITE_ROW || result == SQLITE_DONE else {
+                throw SQLiteContinuityStore.stepError(database, sql: sql, code: result)
+            }
+            guard result == SQLITE_ROW, let value = sqlite3_column_text(statement, 0) else {
+                return nil
+            }
+            return String(cString: value)
         }
     }
 

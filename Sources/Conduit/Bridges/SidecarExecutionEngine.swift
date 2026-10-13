@@ -204,6 +204,8 @@ final class SidecarExecutionEngine: ExecutionEngine, @unchecked Sendable {
             status = .alreadyExited
         case "pending" where !dto.confirmed:
             status = .pending
+        case "not_found":
+            status = .notFound
         default:
             status = .terminationFailed
         }
@@ -276,6 +278,7 @@ extension CancellationResult {
         case .alreadyExited: return "already_exited"
         case .pending: return "pending"
         case .terminationFailed: return "termination_failed"
+        case .notFound: return "not_found"
         }
     }
 }

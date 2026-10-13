@@ -41,8 +41,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func bootstrapAndStart() async {
         await appModel.loadPersistedContinuity()
         runtime.attach(appModel: appModel)
-        runtime.startIfNeeded()
-        focusSensor.start(interval: 1.0)
+        if appModel.continuityAllowsExecution {
+            runtime.startIfNeeded()
+            focusSensor.start(interval: 1.0)
+        }
 
         menuBar = MenuBarController(appModel: appModel)
         menuBar?.onToggleRail = { [weak self] in

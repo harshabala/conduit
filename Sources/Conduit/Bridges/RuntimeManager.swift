@@ -84,6 +84,7 @@ final class RuntimeManager: ObservableObject {
     private var activeEngine: (any ExecutionEngine)?
     private var activeRunID: UUID?
     private var activeRunStartedAt: Date?
+    private var activeCancellationResult: EngineRunCancellationResult?
     private var hermesCancellationOwners: [String: HermesCancellationOwner] = [:]
     private var lifecycleTransitionState = RuntimeLifecycleTransitionState()
     private var lifecycleTransitionTask: Task<Bool, Never>?
@@ -167,7 +168,7 @@ final class RuntimeManager: ObservableObject {
     }
 
     func restart() {
-        guard appModel != nil else { return }
+        guard appModel?.continuityAllowsExecution == true else { return }
         _ = beginLifecycleTransition(.restart)
     }
 
@@ -424,7 +425,7 @@ final class RuntimeManager: ObservableObject {
     }
 
     private func beginStartup() {
-        guard let appModel else { return }
+        guard let appModel, appModel.continuityAllowsExecution else { return }
         lifecycleGeneration &+= 1
         let generation = lifecycleGeneration
         let port = appModel.runtimePort
@@ -540,6 +541,7 @@ final class RuntimeManager: ObservableObject {
         activeEngine = nil
         activeRunID = nil
         activeRunStartedAt = nil
+        activeCancellationResult = nil
 
         let ownedProcess = takeOwnedProcess()
         scheduleTermination(ownedProcess, after: cancelledStream)
@@ -618,6 +620,7 @@ final class RuntimeManager: ObservableObject {
             cancelStream()
             return false
         }
+        guard appModel.continuityAllowsExecution else { return false }
         guard activePrompt == nil else { return false }
 
         let text = (promptOverride ?? appModel.draft)
@@ -772,6 +775,7 @@ final class RuntimeManager: ObservableObject {
         activeEngine = engine
         activeRunID = runID
         activeRunStartedAt = Date()
+        activeCancellationResult = nil
         persistRunRecord(status: .preparing)
         if let hermesRunID {
             registerHermesCancellationOwner(
@@ -832,9 +836,10 @@ final class RuntimeManager: ObservableObject {
         }
 
         if let event = SidecarExecutionEngine.cancelledEvent(for: result) {
+            activeCancellationResult = Self.persistedCancellationResult(from: result)
             persistRunRecord(
                 status: .cancelled,
-                cancellationResult: Self.persistedCancellationResult(from: result),
+                cancellationResult: activeCancellationResult,
                 endedAt: Date()
             )
             if appModel.engineRunState == .failed, activeHermesRunID != nil {
@@ -843,6 +848,7 @@ final class RuntimeManager: ObservableObject {
                 activeEngine = nil
                 activeRunID = nil
                 activeRunStartedAt = nil
+                activeCancellationResult = nil
                 appModel.actionFeedback = result.message ?? "Agent stopped"
                 return
             }
@@ -853,16 +859,18 @@ final class RuntimeManager: ObservableObject {
 
         let message = result.message ?? "Agent stop is not confirmed."
         if result.retryable {
+            activeCancellationResult = Self.persistedCancellationResult(from: result)
             persistRunRecord(
                 status: .cancelling,
-                cancellationResult: Self.persistedCancellationResult(from: result)
+                cancellationResult: activeCancellationResult
             )
             appModel.statusDetail = "\(message) Press Stop again to retry."
             appModel.actionFeedback = appModel.statusDetail
         } else {
+            activeCancellationResult = Self.persistedCancellationResult(from: result)
             persistRunRecord(
                 status: .failed,
-                cancellationResult: Self.persistedCancellationResult(from: result),
+                cancellationResult: activeCancellationResult,
                 endedAt: Date(),
                 failureMessage: message
             )
@@ -904,9 +912,10 @@ final class RuntimeManager: ObservableObject {
         case .completed:
             persistRunRecord(status: .completed, endedAt: Date())
         case .cancelled(let result):
+            activeCancellationResult = Self.persistedCancellationResult(from: result)
             persistRunRecord(
                 status: .cancelled,
-                cancellationResult: Self.persistedCancellationResult(from: result),
+                cancellationResult: activeCancellationResult,
                 endedAt: Date()
             )
         case .failed(let failure):
@@ -930,6 +939,7 @@ final class RuntimeManager: ObservableObject {
             activeEngine = nil
             activeRunID = nil
             activeRunStartedAt = nil
+            activeCancellationResult = nil
             cancellationTask = nil
         case .failed(let failure):
             if let idx = appModel.messages.firstIndex(where: { $0.id == assistantID }),
@@ -956,6 +966,7 @@ final class RuntimeManager: ObservableObject {
                 activeEngine = nil
                 activeRunID = nil
                 activeRunStartedAt = nil
+                activeCancellationResult = nil
             }
         case .cancelled:
             preservePromptForRetry(on: appModel)
@@ -963,6 +974,7 @@ final class RuntimeManager: ObservableObject {
             activeEngine = nil
             activeRunID = nil
             activeRunStartedAt = nil
+            activeCancellationResult = nil
             cancellationTask = nil
         case .preparing, .thinking, .approvalRequired, .actionProgress, .cancelling:
             break
@@ -989,7 +1001,7 @@ final class RuntimeManager: ObservableObject {
                 endedAt: endedAt,
                 contextDigest: activePrompt?.contextDigest ?? "",
                 failureMessage: failureMessage,
-                cancellationResult: cancellationResult
+                cancellationResult: cancellationResult ?? activeCancellationResult
             )
         )
     }
@@ -1007,6 +1019,8 @@ final class RuntimeManager: ObservableObject {
             status = .pending
         case .terminationFailed:
             status = .terminationFailed
+        case .notFound:
+            status = .notFound
         }
         return EngineRunCancellationResult(
             status: status,
@@ -1033,9 +1047,10 @@ final class RuntimeManager: ObservableObject {
                 runID: hermesRunID,
                 generation: attempt
             )
+            self.activeCancellationResult = Self.persistedCancellationResult(from: result)
             self.persistRunRecord(
                 status: result.isConfirmed ? .cancelled : .failed,
-                cancellationResult: Self.persistedCancellationResult(from: result),
+                cancellationResult: self.activeCancellationResult,
                 endedAt: result.isConfirmed ? Date() : nil
             )
             self.cancellationTask = nil
@@ -1045,6 +1060,7 @@ final class RuntimeManager: ObservableObject {
                 self.activeEngine = nil
                 self.activeRunID = nil
                 self.activeRunStartedAt = nil
+                self.activeCancellationResult = nil
                 self.appModel?.actionFeedback = result.message ?? "Agent stopped"
             } else {
                 self.appModel?.actionFeedback = result.message

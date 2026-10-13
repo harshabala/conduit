@@ -78,6 +78,8 @@ struct ContextSnapshot: Codable, Identifiable, Equatable, Sendable {
     let snippet: String?
     let expiresAt: Date
     let pinned: Bool
+    let isExcluded: Bool
+    let secureFieldActive: Bool
 
     init(
         id: UUID = UUID(),
@@ -90,7 +92,9 @@ struct ContextSnapshot: Codable, Identifiable, Equatable, Sendable {
         normalizedWindowTitle: String? = nil,
         snippet: String? = nil,
         expiresAt: Date? = nil,
-        pinned: Bool = false
+        pinned: Bool = false,
+        isExcluded: Bool = false,
+        secureFieldActive: Bool = false
     ) {
         self.id = id
         self.objectiveID = objectiveID
@@ -101,13 +105,17 @@ struct ContextSnapshot: Codable, Identifiable, Equatable, Sendable {
         self.appName = appName
         self.normalizedWindowTitle = normalizedWindowTitle
         self.snippet = snippet
-        self.expiresAt = expiresAt ?? Self.defaultExpiration(capturedAt: capturedAt, sensitivity: sensitivity)
+        let policyExpiration = Self.defaultExpiration(capturedAt: capturedAt, sensitivity: sensitivity)
+        self.expiresAt = pinned ? (expiresAt ?? policyExpiration) : min(expiresAt ?? policyExpiration, policyExpiration)
         self.pinned = pinned
+        self.isExcluded = isExcluded
+        self.secureFieldActive = secureFieldActive
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, objectiveID, capturedAt, source, sensitivity
         case appBundleID, appName, normalizedWindowTitle, snippet, expiresAt, pinned
+        case isExcluded, secureFieldActive
     }
 
     init(from decoder: Decoder) throws {
@@ -123,7 +131,9 @@ struct ContextSnapshot: Codable, Identifiable, Equatable, Sendable {
             normalizedWindowTitle: try values.decodeIfPresent(String.self, forKey: .normalizedWindowTitle),
             snippet: try values.decodeIfPresent(String.self, forKey: .snippet),
             expiresAt: try values.decodeIfPresent(Date.self, forKey: .expiresAt),
-            pinned: try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+            pinned: try values.decodeIfPresent(Bool.self, forKey: .pinned) ?? false,
+            isExcluded: try values.decodeIfPresent(Bool.self, forKey: .isExcluded) ?? false,
+            secureFieldActive: try values.decodeIfPresent(Bool.self, forKey: .secureFieldActive) ?? false
         )
     }
 

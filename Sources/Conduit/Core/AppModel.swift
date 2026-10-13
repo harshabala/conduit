@@ -135,7 +135,7 @@ final class AppModel: ObservableObject {
 
     // MARK: - Published state
 
-    /// Runtime lifecycle/stream only — written by RuntimeManager.
+    /// Runtime lifecycle/stream and continuity recovery status.
     @Published var status: AppStatus = .starting
     @Published var statusDetail: String = "Starting runtime…"
     /// Ephemeral UX for actions / work (does not drive StatusDot).
@@ -153,6 +153,7 @@ final class AppModel: ObservableObject {
     /// Prevents shutdown or mutation persistence from replacing a recoverable action audit.
     private(set) var actionLogPersistenceBlocked = false
     @Published private(set) var continuityBootstrapState: ContinuityBootstrapState = .loading
+    private var continuityBootstrapStarted = false
     @Published var selectedTab: RailTab = .work
     @Published var messages: [ChatMessage] = []
     @Published var draft: String = ""
@@ -227,6 +228,7 @@ final class AppModel: ObservableObject {
     }
 
     var canChat: Bool {
+        guard continuityAllowsExecution else { return false }
         let id = effectiveIdentity
         if id == .hermes {
             return hermesReadiness.isUsable
@@ -235,6 +237,14 @@ final class AppModel: ObservableObject {
     }
 
     var chatAvailabilityMessage: String {
+        switch continuityBootstrapState {
+        case .loading:
+            return "Loading local continuity history…"
+        case .failed(let reason):
+            return "Continuity history needs recovery: \(reason)"
+        case .ready:
+            break
+        }
         if effectiveIdentity == .hermes {
             return hermesReadiness.detail
         }
@@ -264,8 +274,31 @@ final class AppModel: ObservableObject {
         self.workGraph = workGraph ?? WorkGraphService(continuityService: continuityService)
         sessionID = CredentialsStore.ensureSessionID(defaults: credentialsDefaults)
         if let continuityInitializationError {
-            continuityBootstrapState = .failed(continuityInitializationError)
+            failContinuityBootstrap(continuityInitializationError)
+        } else if continuityService != nil {
+            localStatePersistenceBlocked = true
+            actionLogPersistenceBlocked = true
+            statusDetail = "Loading local continuity history…"
+        } else {
+            // Intentional legacy-only injection has no live bootstrap to await.
+            continuityBootstrapState = .ready
         }
+    }
+
+    var continuityAllowsExecution: Bool {
+        continuityBootstrapState == .ready
+            && !localStatePersistenceBlocked
+            && !actionLogPersistenceBlocked
+    }
+
+    private func failContinuityBootstrap(_ message: String) {
+        localStatePersistenceBlocked = true
+        actionLogPersistenceBlocked = true
+        continuityBootstrapState = .failed(message)
+        status = .error
+        statusDetail = "Continuity history needs recovery: \(message)"
+        settingsFlash = "Couldn’t load local continuity history"
+        actionFeedback = statusDetail
     }
 
     var hasAnyIdentity: Bool {
@@ -292,6 +325,8 @@ final class AppModel: ObservableObject {
     // MARK: - Load / persist
 
     func loadPersisted() {
+        // Never use JSON as a fallback for a live store or a failed live init.
+        guard continuityService == nil, continuityBootstrapState == .ready else { return }
         credentialsLoadError = CredentialsStore.loadInto(
             self,
             defaults: credentialsDefaults,
@@ -337,6 +372,14 @@ final class AppModel: ObservableObject {
     /// compatibility tests and recovery tools, but the app uses SQLite after
     /// the one-time import completes.
     func loadPersistedContinuity() async {
+        if case .failed = continuityBootstrapState { return }
+        guard let continuityService else {
+            loadPersisted()
+            return
+        }
+        // A second caller must not publish ready while another bootstrap is pending.
+        guard !continuityBootstrapStarted else { return }
+        continuityBootstrapStarted = true
         credentialsLoadError = CredentialsStore.loadInto(
             self,
             defaults: credentialsDefaults,
@@ -344,12 +387,6 @@ final class AppModel: ObservableObject {
         )
         if credentialsLoadError != nil {
             settingsFlash = "Couldn’t load keys from Keychain"
-        }
-
-        guard let continuityService else {
-            if case .failed = continuityBootstrapState { return }
-            loadPersisted()
-            return
         }
 
         do {
@@ -383,12 +420,10 @@ final class AppModel: ObservableObject {
                 workGraph.linkSessionToObjective(on: self, objectiveID: activeObjectiveID, persist: false)
             }
             continuityBootstrapState = .ready
+            status = .starting
+            statusDetail = "Starting runtime…"
         } catch {
-            localStatePersistenceBlocked = true
-            actionLogPersistenceBlocked = true
-            continuityBootstrapState = .failed(error.localizedDescription)
-            settingsFlash = "Couldn’t load local continuity history"
-            actionFeedback = "Continuity history needs recovery: \(error.localizedDescription)"
+            failContinuityBootstrap(error.localizedDescription)
         }
     }
 
@@ -418,7 +453,7 @@ final class AppModel: ObservableObject {
     }
 
     func persistEngineRun(_ run: EngineRun) {
-        guard let continuityService else { return }
+        guard continuityAllowsExecution, let continuityService else { return }
         continuityService.enqueueEngineRun(run) { [weak self] error in
             DispatchQueue.main.async {
                 self?.surfaceContinuityPersistenceFailure(error)

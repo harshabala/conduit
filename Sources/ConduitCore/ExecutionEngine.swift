@@ -100,6 +100,7 @@ public struct CancellationResult: Equatable, Sendable {
         case alreadyExited
         case pending
         case terminationFailed
+        case notFound
     }
 
     public let status: Status
@@ -118,6 +119,11 @@ public struct CancellationResult: Equatable, Sendable {
     public static let terminationFailed = CancellationResult(
         status: .terminationFailed,
         retryable: true
+    )
+    public static let notFound = CancellationResult(
+        status: .notFound,
+        message: "The provider no longer has this run.",
+        retryable: false
     )
 
     public var isConfirmed: Bool {

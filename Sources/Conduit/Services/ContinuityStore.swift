@@ -130,4 +130,9 @@ final class ContinuityStoreTransaction {
         try requireOpen()
         try writer.setMetadataValue(value, for: key)
     }
+
+    func metadataValue(for key: String) throws -> String? {
+        try requireOpen()
+        return try writer.metadataValue(for: key)
+    }
 }

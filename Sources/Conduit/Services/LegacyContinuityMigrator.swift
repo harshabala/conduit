@@ -41,10 +41,6 @@ final class LegacyContinuityMigrator {
     }
 
     func runIfNeeded() async throws {
-        if try await store.metadataValue(for: Self.markerKey) == Self.markerValue {
-            return
-        }
-
         let objectives: [Objective]
         switch objectiveStore.loadObjectives() {
         case let .success(value):
@@ -72,6 +68,9 @@ final class LegacyContinuityMigrator {
         let objectiveIDs = Set(objectives.map(\.id))
         do {
             try await store.transaction { transaction in
+                if try transaction.metadataValue(for: Self.markerKey) == Self.markerValue {
+                    return
+                }
                 for objective in objectives {
                     try transaction.upsert(objective)
                     try transaction.insert(

@@ -289,6 +289,7 @@ final class ActionPipeline {
 
     func executeAction(on model: AppModel, id: String) async {
         let snapshot: ConduitAction? = await MainActor.run {
+            guard model.continuityAllowsExecution else { return nil }
             guard let idx = model.actionLog.firstIndex(where: { $0.id == id }) else { return nil }
             // App-wide lock: only one execute in flight (M1)
             if model.isExecutingAction { return nil }
