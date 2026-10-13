@@ -267,10 +267,28 @@ final class RuntimeManager: ObservableObject {
         process.arguments = ["python3", script.path, "--port", "\(port)"]
         process.environment = env
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
+        process.standardError = openSidecarLog()
         try process.run()
         self.process = process
         ConduitLog.info("Launched sidecar pid=\(process.processIdentifier) port=\(port)")
+    }
+
+    /// Sidecar stderr goes to a size-capped log. The sidecar redacts secrets before writing.
+    private func openSidecarLog() -> Any {
+        let fm = FileManager.default
+        let url = AppSupportJSON.logsURL.appendingPathComponent("sidecar.log")
+        let maxBytes = 1_000_000
+        if let size = (try? fm.attributesOfItem(atPath: url.path)[.size]) as? Int, size > maxBytes {
+            let previous = url.appendingPathExtension("1")
+            try? fm.removeItem(at: previous)
+            try? fm.moveItem(at: url, to: previous)
+        }
+        if !fm.fileExists(atPath: url.path) {
+            fm.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
+        }
+        guard let handle = try? FileHandle(forWritingTo: url) else { return FileHandle.nullDevice }
+        _ = try? handle.seekToEnd()
+        return handle
     }
 
     private func probeHealthy() async -> Bool {
