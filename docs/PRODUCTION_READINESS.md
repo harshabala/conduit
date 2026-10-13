@@ -21,3 +21,33 @@ every item in the dimension is complete and has been verified, not just written.
 Other state at baseline: PR #3 (hygiene refactors) open and conflicting with
 `main`; Finder-style duplicate files (`* 2.*`) untracked in the main clone;
 no `.superpowers/` state tracked (already git-ignored).
+
+## After (this branch)
+
+| # | Dimension | Before | After | What changed / what limits it |
+|---|-----------|--------|-------|-------------------------------|
+| 1 | Build and run | 6 | 8 | `scripts/verify.sh` single entry point; `CONDUIT_NO_LAUNCH=1` builds without quitting the app; README path fixed. Not 10: `swift test` and Xcode build never run here. |
+| 2 | Tests | 3 | 6 | Sidecar tests 3 -> 25 (auth, 401s, body cap, JSON/Content-Length validation, Hermes params, loopback, redaction, Gemini key placement); Swift LogRedactor tests added but unrun (no Xcode). Action policy and stores in the app target remain untested. |
+| 3 | Static quality | 2 | 8 | `ruff.toml` (lint + format) clean, shellcheck clean, `swift build` clean. No Swift linter available here. |
+| 4 | Security and privacy | 6 | 9 | Constant-time token compare, 4 MiB body cap, validated Content-Length and Hermes parameters, loopback-only host guard, Gemini key out of the URL, SECURITY.md, PRIVACY.md. Not 10: sandbox/entitlements question and hardened-runtime signing are unresolved (owner). |
+| 5 | Reliability | 5 | 8 | Persisted size-capped redacted sidecar log; corrupt state is quarantined rather than overwritten. Log rotation and quarantine are Swift code verified by build only. |
+| 6 | Config, packaging, release | 4 | 8 | `.env.example`, CHANGELOG, `VERSION` + `check_version.sh`, RELEASING checklist. Not 10: no signing/notarization performed, no LICENSE (owner), no lockfile needed (no dependencies). |
+| 7 | CI | 0 | 7 | `.github/workflows/ci.yml` (ruff, format, sidecar tests, shellcheck, version; macOS build, test, package, smoke). Not executed on GitHub (Actions failing account-wide); the same commands were run locally except `swift test`. |
+| 8 | Docs | 5 | 9 | ARCHITECTURE, CONTRIBUTING, SECURITY, PRIVACY, RUNBOOK, RELEASING, README/AGENTS updates. |
+| 9 | UX, accessibility, performance | 5 | 5 | Not changed or verified (needs a running app, VoiceOver and Xcode). |
+| 10 | Operability | 4 | 8 | Persisted sidecar log, authenticated health with nonce and version, RUNBOOK. Sidecar logs are plain text, not structured JSON. |
+
+## Verified locally
+`swift build` (pass), sidecar unit tests (25 pass), `ruff check` and `ruff format --check` (clean), `shellcheck scripts/*.sh` (clean), `scripts/check_version.sh`, `scripts/smoke_protocol.sh` (pass, 401 without token), workflow YAML parses.
+Not verifiable here: `swift test`, any Xcode build, GitHub Actions run, `actionlint` (not installed), UI behavior.
+
+## Other branches and PRs
+PR #3 was superseded: its non-overlapping improvements were re-applied here. Unmerged work that must not be deleted: `codex/fix-all-review-issues`, `conduit/alpha-completion`, `ci/conduit-verify-2026-10-06`, `snapshot/conduit-fix-all-review-issues-20261013`. No `.superpowers/` state is tracked (it is git-ignored; `docs/superpowers/specs/` is a design document and was kept).
+
+## Blocked on owner
+- Full Xcode: run `swift test` and an Xcode build; VoiceOver/contrast pass for dimension 9.
+- Developer ID certificate, notarization credentials, and the sandbox/entitlements decision (`docs/RELEASING.md`).
+- LICENSE choice.
+- Decision on bundling Python and `hermes`/`cua-driver`.
+- GitHub Actions billing so CI can run.
+- Triage of the four unmerged branches listed above.
