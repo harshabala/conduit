@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import hmac
+import ipaddress
 import json
+import os
 import re
 import ssl
 import sys
@@ -12,16 +15,22 @@ import traceback
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, List, Optional
 
 PROTOCOL_VERSION = "1.0"
-SIDECAR_VERSION = "0.2.1-secure"
+SIDECAR_VERSION = "0.1.0"
 
 # Set via env CONDUIT_SIDECAR_TOKEN; empty = deny all non-health (dev override: CONDUIT_ALLOW_INSECURE=1)
-AUTH_TOKEN = __import__("os").environ.get("CONDUIT_SIDECAR_TOKEN", "")
-ALLOW_INSECURE = __import__("os").environ.get("CONDUIT_ALLOW_INSECURE", "") == "1"
+AUTH_TOKEN = os.environ.get("CONDUIT_SIDECAR_TOKEN", "")
+ALLOW_INSECURE = os.environ.get("CONDUIT_ALLOW_INSECURE", "") == "1"
 # Process identity for anti-hijack: app mints CONDUIT_SIDECAR_NONCE at spawn; health echoes it
-SIDECAR_NONCE = __import__("os").environ.get("CONDUIT_SIDECAR_NONCE", "")
+SIDECAR_NONCE = os.environ.get("CONDUIT_SIDECAR_NONCE", "")
+
+# Request bodies carry chat history plus credentials; cap them so a local client cannot exhaust memory.
+MAX_BODY_BYTES = 4 * 1024 * 1024
+HERMES_TIMEOUT_RANGE = (1, 900)
+_SAFE_TOKEN = re.compile(r"^[A-Za-z0-9_.:/\-]{1,100}$")
+_SAFE_TOOLSETS = re.compile(r"^[A-Za-z0-9_,\-]{1,200}$")
 
 
 # Super engines (Hermes / CUA / Dayflow)
@@ -75,7 +84,7 @@ def log(msg: str) -> None:
 
 def sse(event_type: str, payload: Optional[Dict[str, Any]] = None) -> bytes:
     body = {"type": event_type, "payload": payload or {}}
-    return f"data: {json.dumps(body, ensure_ascii=False)}\n\n".encode("utf-8")
+    return f"data: {json.dumps(body, ensure_ascii=False)}\n\n".encode()
 
 
 def http_json(method: str, url: str, headers: Dict[str, str], body: Optional[dict] = None, stream: bool = False):
@@ -165,7 +174,9 @@ def stream_openai(messages: List[dict], creds: dict, wfile) -> str:
     base = (creds.get("openai_base_url") or "https://api.openai.com/v1").rstrip("/")
     model = creds.get("openai_model") or "gpt-4o-mini"
     if not api_key:
-        wfile.write(sse("runtime.error", {"code": "missing_key", "message": "OpenAI-compatible API key not configured"}))
+        wfile.write(
+            sse("runtime.error", {"code": "missing_key", "message": "OpenAI-compatible API key not configured"})
+        )
         wfile.write(sse("done"))
         return ""
 
@@ -193,6 +204,10 @@ def stream_openai(messages: List[dict], creds: dict, wfile) -> str:
 def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
     api_key = creds.get("gemini_api_key") or ""
     model = creds.get("gemini_model") or "gemini-2.0-flash"
+    if not _SAFE_TOKEN.match(model):
+        wfile.write(sse("runtime.error", {"code": "bad_request", "message": "Invalid Gemini model name"}))
+        wfile.write(sse("done"))
+        return ""
     if not api_key:
         wfile.write(sse("runtime.error", {"code": "missing_key", "message": "Gemini API key not configured"}))
         wfile.write(sse("done"))
@@ -208,10 +223,7 @@ def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
         elif role == "user":
             contents.append({"role": "user", "parts": [{"text": text}]})
 
-    url = (
-        f"https://generativelanguage.googleapis.com/v1beta/models/"
-        f"{model}:streamGenerateContent?alt=sse&key={api_key}"
-    )
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:streamGenerateContent?alt=sse"
     body = {
         "contents": contents,
         "generationConfig": {"temperature": 0.4},
@@ -219,6 +231,8 @@ def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
     headers = {
         "Content-Type": "application/json",
         "Accept": "text/event-stream",
+        # Key travels in a header, never in the URL (URLs end up in logs and error text).
+        "x-goog-api-key": api_key,
     }
 
     def extract_delta(obj: dict):
@@ -231,11 +245,47 @@ def stream_gemini(messages: List[dict], creds: dict, wfile) -> str:
     return stream_upstream_sse(wfile, url, headers, body, extract_delta)
 
 
+def validate_hermes_params(req: dict) -> Optional[Dict[str, Any]]:
+    """Return sanitized kwargs for hermes_chat, or None when the request is malformed."""
+    prompt = req.get("prompt") or req.get("query") or ""
+    if not isinstance(prompt, str) or len(prompt) > 200_000:
+        return None
+    model = req.get("model")
+    if model is not None and not (isinstance(model, str) and _SAFE_TOKEN.match(model)):
+        return None
+    toolsets = req.get("toolsets")
+    if toolsets is not None and not (isinstance(toolsets, str) and _SAFE_TOOLSETS.match(toolsets)):
+        return None
+    raw_timeout = req.get("timeout") or 180
+    if isinstance(raw_timeout, bool) or not isinstance(raw_timeout, (int, float)):
+        return None
+    low, high = HERMES_TIMEOUT_RANGE
+    timeout = int(raw_timeout)
+    if not low <= timeout <= high:
+        return None
+    return {
+        "prompt": prompt,
+        "model": model,
+        "toolsets": toolsets,
+        "computer_use": bool(req.get("computer_use")),
+        "timeout": timeout,
+    }
+
+
+def is_loopback_host(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = f"ConduitRuntime/{SIDECAR_VERSION}"
 
     def log_message(self, fmt: str, *args) -> None:
-        log("%s - %s" % (self.address_string(), redact(fmt % args)))
+        log(f"{self.address_string()} - {redact(fmt % args)}")
 
     def _send_json(self, code: int, obj: dict) -> None:
         data = json.dumps(obj).encode("utf-8")
@@ -250,12 +300,12 @@ class Handler(BaseHTTPRequestHandler):
             return True
         if not AUTH_TOKEN:
             return False
-        auth = self.headers.get("Authorization") or ""
-        if auth == f"Bearer {AUTH_TOKEN}":
+        expected = AUTH_TOKEN.encode("utf-8")
+        auth = (self.headers.get("Authorization") or "").encode("utf-8")
+        if hmac.compare_digest(auth, b"Bearer " + expected):
             return True
-        if self.headers.get("X-Conduit-Token") == AUTH_TOKEN:
-            return True
-        return False
+        alt = (self.headers.get("X-Conduit-Token") or "").encode("utf-8")
+        return hmac.compare_digest(alt, expected)
 
     def _require_auth(self) -> bool:
         if self._authorized():
@@ -336,11 +386,25 @@ class Handler(BaseHTTPRequestHandler):
         if not self._require_auth():
             return
         path = self.path.split("?", 1)[0]
-        length = int(self.headers.get("Content-Length") or "0")
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._send_json(400, {"error": "invalid_content_length"})
+            return
+        if length < 0:
+            self._send_json(400, {"error": "invalid_content_length"})
+            return
+        if length > MAX_BODY_BYTES:
+            self._send_json(413, {"error": "payload_too_large"})
+            self.close_connection = True
+            return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             req = json.loads(raw.decode("utf-8"))
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            self._send_json(400, {"error": "invalid_json"})
+            return
+        if not isinstance(req, dict):
             self._send_json(400, {"error": "invalid_json"})
             return
 
@@ -349,14 +413,11 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/v1/super/hermes/chat" and hermes_chat:
-            prompt = req.get("prompt") or req.get("query") or ""
-            result = hermes_chat(
-                prompt,
-                model=req.get("model"),
-                toolsets=req.get("toolsets"),
-                computer_use=bool(req.get("computer_use")),
-                timeout=int(req.get("timeout") or 180),
-            )
+            params = validate_hermes_params(req)
+            if params is None:
+                self._send_json(400, {"error": "invalid_parameters"})
+                return
+            result = hermes_chat(**params)
             self._send_json(200 if result.get("ok") else 502, result)
             return
 
@@ -381,7 +442,9 @@ class Handler(BaseHTTPRequestHandler):
             # Hermes agent path (forked harness)
             if identity == "hermes" or engine == "hermes":
                 if not hermes_chat:
-                    self.wfile.write(sse("runtime.error", {"code": "no_hermes", "message": "Hermes engine unavailable"}))
+                    self.wfile.write(
+                        sse("runtime.error", {"code": "no_hermes", "message": "Hermes engine unavailable"})
+                    )
                     self.wfile.write(sse("done"))
                 else:
                     # Flatten last user message + optional context
@@ -399,7 +462,9 @@ class Handler(BaseHTTPRequestHandler):
                                 "runtime.error",
                                 {
                                     "code": "hermes_failed",
-                                    "message": redact(str(result.get("stderr") or result.get("error") or text or "hermes error")),
+                                    "message": redact(
+                                        str(result.get("stderr") or result.get("error") or text or "hermes error")
+                                    ),
                                 },
                             )
                         )
@@ -424,8 +489,13 @@ class Handler(BaseHTTPRequestHandler):
 def main() -> None:
     parser = argparse.ArgumentParser(description="Conduit runtime sidecar")
     parser.add_argument("--port", type=int, default=8742)
-    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--host", default="127.0.0.1", help="Loopback addresses only")
     args = parser.parse_args()
+    if not is_loopback_host(args.host):
+        # The sidecar proxies provider credentials; it must never listen beyond this machine.
+        parser.error("--host must be a loopback address (127.0.0.1, ::1 or localhost)")
+    if not 1 <= args.port <= 65535:
+        parser.error("--port must be between 1 and 65535")
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     log(f"Conduit runtime {SIDECAR_VERSION} on http://{args.host}:{args.port}")
     try:

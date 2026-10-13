@@ -23,12 +23,7 @@ final class KeychainStore: @unchecked Sendable {
     func set(_ value: String, account: KeychainAccount) throws {
         guard let data = value.data(using: .utf8) else { throw KeychainStoreError.encoding }
 
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account.rawValue
-        ]
-
+        let query = baseQuery(account: account)
         let status = SecItemCopyMatching(query as CFDictionary, nil)
         if status == errSecSuccess {
             let update: [String: Any] = [kSecValueData as String: data]
@@ -50,13 +45,9 @@ final class KeychainStore: @unchecked Sendable {
     }
 
     func get(account: KeychainAccount) -> String? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account.rawValue,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
+        var query = baseQuery(account: account)
+        query[kSecReturnData as String] = true
+        query[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &item)
         guard status == errSecSuccess,
@@ -68,14 +59,18 @@ final class KeychainStore: @unchecked Sendable {
     }
 
     func delete(account: KeychainAccount) throws {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account.rawValue
-        ]
+        let query = baseQuery(account: account)
         let status = SecItemDelete(query as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
             throw KeychainStoreError.unexpectedStatus(status)
         }
+    }
+
+    private func baseQuery(account: KeychainAccount) -> [String: Any] {
+        [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account.rawValue
+        ]
     }
 }

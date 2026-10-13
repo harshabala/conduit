@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import sqlite3
@@ -128,11 +127,7 @@ def cua_status() -> Dict[str, Any]:
         "path": path,
         "source": source,
         "hermes_status": detail,
-        "note": (
-            "CUA driver ready"
-            if path
-            else "Not found. Ship via dist Resources/bin or run install once."
-        ),
+        "note": ("CUA driver ready" if path else "Not found. Ship via dist Resources/bin or run install once."),
     }
 
 

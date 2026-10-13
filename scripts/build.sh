@@ -64,7 +64,10 @@ echo "    Or:  \"$APP/Contents/MacOS/Conduit\""
 # Replace orphaned Conduit sidecars as well as the app process. A killed app can
 # leave its Python child listening on the default port, which would otherwise
 # make the fresh app attach to a stale unauthenticated runtime.
-stale_sidecar_pids="$(lsof -nP -iTCP:8742 -sTCP:LISTEN -t 2>/dev/null || true)"
+stale_sidecar_pids=""
+if [[ "${CONDUIT_NO_LAUNCH:-}" != "1" ]]; then
+  stale_sidecar_pids="$(lsof -nP -iTCP:8742 -sTCP:LISTEN -t 2>/dev/null || true)"
+fi
 for pid in $stale_sidecar_pids; do
   command_line="$(ps -p "$pid" -o command= 2>/dev/null || true)"
   working_directory="$(lsof -p "$pid" -a -d cwd -Fn 2>/dev/null | sed -n 's/^n//p' || true)"
@@ -89,7 +92,8 @@ for pid in $stale_sidecar_pids; do
 done
 
 # Always replace the running app so the user is not left on a stale binary
-if pgrep -x Conduit >/dev/null 2>&1; then
+# (CONDUIT_NO_LAUNCH=1 builds only: CI and release checks leave running apps alone).
+if [[ "${CONDUIT_NO_LAUNCH:-}" != "1" ]] && pgrep -x Conduit >/dev/null 2>&1; then
   echo "==> Quitting running Conduit…"
   pkill -x Conduit 2>/dev/null || true
   sleep 0.4

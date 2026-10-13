@@ -19,7 +19,7 @@ Conduit is a native macOS work companion: a menu bar app with a floating side ra
 ## Build & run (no full Xcode required)
 
 ```bash
-cd /path/to/Conduit
+cd Conduit   # your clone
 ./scripts/build.sh
 open dist/Conduit.app
 ```
@@ -51,6 +51,8 @@ Design: `PRODUCT.md`, `DESIGN.md`, `brand.md`. Agent conventions: `AGENTS.md`.
 swift test
 ```
 
+`./scripts/verify.sh` runs everything that can run locally (version check, shellcheck, ruff, sidecar tests, build, tests, protocol smoke) and lists what it skipped. Sidecar tests alone: `python3 -m unittest discover -s Sidecar/tests`.
+
 `swift test` needs XCTest, which ships with full Xcode (it may fail with Command Line Tools only). `./scripts/smoke_protocol.sh` is a protocol smoke script.
 
 ## Structure
@@ -71,6 +73,8 @@ See [`docs/contracts/runtime-protocol-v1.md`](docs/contracts/runtime-protocol-v1
 Sidecar: `Sidecar/conduit_runtime/server.py` on `127.0.0.1:8742`.
 
 ## Docs
+
+See also `ARCHITECTURE.md`, `SECURITY.md`, `PRIVACY.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `docs/RUNBOOK.md`, `docs/RELEASING.md`, `docs/PRODUCTION_READINESS.md`.
 
 | Doc | Path |
 |-----|------|
