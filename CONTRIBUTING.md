@@ -1,13 +1,13 @@
 # Contributing
 
 ## Setup
-- macOS 14+, Swift 5.9+ (Command Line Tools are enough to build; full Xcode is needed for `swift test`), Python 3.9+, optionally `ruff` and `shellcheck`.
+- macOS 14+, Swift 5.9+ (Command Line Tools are enough to build and test; tests need the Swift 6 toolchain for Swift Testing), Python 3.9+, optionally `ruff` and `shellcheck`.
 
 ## Check before you push
 ```bash
 ./scripts/verify.sh
 ```
-This runs version consistency, shellcheck, ruff lint and format, sidecar unit tests, `swift build`, `swift test` (when XCTest exists) and the isolated protocol smoke test. It lists anything it had to skip.
+This runs version consistency, shellcheck, ruff lint and format, sidecar unit tests, `swift build`, Swift tests via `scripts/swift_test.sh` and the isolated protocol smoke test. It lists anything it had to skip.
 
 ## Conventions
 - Small commits; keep behavior backward compatible with the protocol in `docs/contracts/`.

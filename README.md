@@ -48,12 +48,12 @@ Design: `PRODUCT.md`, `DESIGN.md`, `brand.md`. Agent conventions: `AGENTS.md`.
 ## Tests
 
 ```bash
-swift test
+./scripts/swift_test.sh   # swift test, plus the Testing plugin path when only Command Line Tools are installed
 ```
 
 `./scripts/verify.sh` runs everything that can run locally (version check, shellcheck, ruff, sidecar tests, build, tests, protocol smoke) and lists what it skipped. Sidecar tests alone: `python3 -m unittest discover -s Sidecar/tests`.
 
-`swift test` needs XCTest, which ships with full Xcode (it may fail with Command Line Tools only). `./scripts/smoke_protocol.sh` is a protocol smoke script.
+Swift tests use Swift Testing (Swift 6 toolchain: Xcode 16+ or matching Command Line Tools); they `@testable import Conduit`, so app-target logic such as the action policy is covered. If your newest SDK cannot build SwiftUI macros, point `SDKROOT` at an older installed SDK. `./scripts/smoke_protocol.sh` is a protocol smoke script.
 
 ## Structure
 

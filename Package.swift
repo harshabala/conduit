@@ -23,7 +23,7 @@ let package = Package(
         ),
         .testTarget(
             name: "ConduitTests",
-            dependencies: ["ConduitCore"],
+            dependencies: ["Conduit", "ConduitCore"],
             path: "Tests/ConduitTests"
         )
     ]

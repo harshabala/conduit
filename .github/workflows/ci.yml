@@ -32,13 +32,14 @@ jobs:
         run: ./scripts/check_version.sh
 
   macos:
-    runs-on: macos-14
+    # Swift Testing needs the Swift 6 toolchain (Xcode 16+).
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - name: swift build
         run: swift build
       - name: swift test
-        run: swift test
+        run: ./scripts/swift_test.sh
       - name: Release build + package (no launch)
         run: CONDUIT_NO_LAUNCH=1 ./scripts/build.sh
       - name: Protocol smoke

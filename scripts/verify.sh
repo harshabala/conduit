@@ -25,8 +25,8 @@ step "sidecar unit tests"
 step "swift build"
 swift build
 
-step "swift test"
-if xcrun --find xctest >/dev/null 2>&1; then swift test; else skipped+=("swift test (needs Xcode/XCTest)"); fi
+step "swift test (Swift Testing; works with Command Line Tools)"
+./scripts/swift_test.sh
 
 step "protocol smoke (isolated port)"
 ./scripts/smoke_protocol.sh >/dev/null
