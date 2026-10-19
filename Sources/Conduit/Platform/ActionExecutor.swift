@@ -65,19 +65,24 @@ enum ActionExecutor {
         return "Opened \(p.appName ?? bundle)"
     }
 
-    private static func openURL(_ p: ActionPayload) throws -> String {
-        guard let s = p.urlString?.trimmingCharacters(in: .whitespacesAndNewlines),
-              let url = URL(string: s),
-              let scheme = url.scheme?.lowercased(),
-              scheme == "http" || scheme == "https" || scheme == "mailto" else {
+    /// Open URL is R2 and limited to web pages. Email goes through `prepareMailto` (R3);
+    /// file, script and app-specific schemes are never opened.
+    static func validatedWebURL(_ raw: String) throws -> URL {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: s), let scheme = url.scheme?.lowercased() else {
             throw ActionExecutorError.invalidPayload
         }
-        // Block obvious file: and shell-like schemes
-        if scheme == "file" || scheme == "javascript" {
+        guard scheme == "http" || scheme == "https" else {
             throw ActionExecutorError.blocked("Scheme not allowed: \(scheme)")
         }
+        guard let host = url.host, !host.isEmpty else { throw ActionExecutorError.invalidPayload }
+        return url
+    }
+
+    private static func openURL(_ p: ActionPayload) throws -> String {
+        let url = try validatedWebURL(p.urlString ?? "")
         NSWorkspace.shared.open(url)
-        return "Opened URL \(s)"
+        return "Opened URL \(url.absoluteString)"
     }
 
     private static func revealInFinder(_ p: ActionPayload) throws -> String {

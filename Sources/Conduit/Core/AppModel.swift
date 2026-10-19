@@ -472,6 +472,13 @@ final class AppModel: ObservableObject {
     }
 
     func proposeOpenURL(_ raw: String) {
+        // Reject before it reaches the approval queue: only http(s) pages, never mailto/file.
+        do {
+            _ = try ActionExecutor.validatedWebURL(raw)
+        } catch {
+            actionFeedback = "Only http(s) web addresses can be opened. Use Prepare email for mail."
+            return
+        }
         _ = proposeAction(
             kind: .openURL,
             title: "Open URL",

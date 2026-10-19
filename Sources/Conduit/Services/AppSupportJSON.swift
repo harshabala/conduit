@@ -18,9 +18,12 @@ enum AppSupportJSON {
         return d
     }()
 
+    /// Tests point this at a temporary directory so they never touch real user state.
+    static var rootOverride: URL?
+
     static var rootURL: URL {
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        let root = base.appendingPathComponent("Conduit", isDirectory: true)
+        let root = rootOverride ?? base.appendingPathComponent("Conduit", isDirectory: true)
         try? fm.createDirectory(at: root, withIntermediateDirectories: true)
         return root
     }
