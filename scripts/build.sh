@@ -43,8 +43,12 @@ bundle_tool() {
   if [[ -z "$src" && -x "$HOME/.local/bin/$name" ]]; then
     src="$HOME/.local/bin/$name"
   fi
-  if [[ -n "$src" && -x "$src" ]]; then
-    cp -f "$src" "$BIN_DIR/$name"
+  if [[ -n "$src" && -x "$src" ]] && ! file -b "$(realpath "$src")" | grep -q '^Mach-O'; then
+    # Wrapper scripts (e.g. a venv shim) point at this machine's paths and would shadow
+    # the user's own install on another Mac; only self-contained binaries are bundled.
+    echo "    (skip) $name at $src is a script, not a binary — not bundled"
+  elif [[ -n "$src" && -x "$src" ]]; then
+    cp -f "$(realpath "$src")" "$BIN_DIR/$name"
     chmod +x "$BIN_DIR/$name"
     echo "    bundled $name from $src"
   else
