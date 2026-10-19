@@ -264,7 +264,8 @@ final class RuntimeManager: ObservableObject {
 
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["python3", script.path, "--port", "\(port)"]
+        // --exit-with-parent: the sidecar stops itself if this app crashes or is killed.
+        process.arguments = ["python3", script.path, "--port", "\(port)", "--exit-with-parent"]
         process.environment = env
         process.standardOutput = FileHandle.nullDevice
         process.standardError = openSidecarLog()

@@ -519,16 +519,37 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
 
+def parent_gone(original_ppid: int, getppid=os.getppid) -> bool:
+    """True once the spawning app has exited and this process was reparented."""
+    return getppid() != original_ppid
+
+
+def watch_parent(original_ppid: int, interval: float = 1.0) -> None:
+    """Exit when the app that spawned us dies (crash, SIGKILL), so no orphan holds the port."""
+
+    def loop() -> None:
+        while True:
+            time.sleep(interval)
+            if parent_gone(original_ppid):
+                log("parent app exited; sidecar shutting down")
+                os._exit(0)
+
+    threading.Thread(target=loop, name="parent-watch", daemon=True).start()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Conduit runtime sidecar")
     parser.add_argument("--port", type=int, default=8742)
     parser.add_argument("--host", default="127.0.0.1", help="Loopback addresses only")
+    parser.add_argument("--exit-with-parent", action="store_true", help="Exit when the spawning app process goes away")
     args = parser.parse_args()
     if not is_loopback_host(args.host):
         # The sidecar proxies provider credentials; it must never listen beyond this machine.
         parser.error("--host must be a loopback address (127.0.0.1, ::1 or localhost)")
-    if not 1 <= args.port <= 65535:
-        parser.error("--port must be between 1 and 65535")
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 (ephemeral) and 65535")
+    if args.exit_with_parent:
+        watch_parent(os.getppid())
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
     log(f"Conduit runtime {SIDECAR_VERSION} on http://{args.host}:{args.port}")
     try:
