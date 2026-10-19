@@ -1,5 +1,6 @@
 @testable import Conduit
 import Foundation
+import Testing
 
 /// Redirects every Conduit state file into one throwaway directory for the test process.
 enum TestSupport {
@@ -27,3 +28,7 @@ enum TestSupport {
         )
     }
 }
+
+/// Suites that read or write Conduit state files (AppSupportJSON, UserDefaults) nest here
+/// so they run one at a time and cannot race on the shared files.
+@Suite(.serialized) struct StatefulTests {}
