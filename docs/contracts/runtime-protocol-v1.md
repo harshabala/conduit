@@ -20,6 +20,16 @@ pass a different port as the first script argument when running parallel smokes.
 }
 ```
 
+`/health` is polled every 5 s by the app and must stay cheap: it never probes the
+Hermes / computer-use engines (those spawn subprocesses). A `nonce` field is added
+when the app set `CONDUIT_SIDECAR_NONCE` at spawn.
+
+### `GET /v1/super/status`
+
+Hermes, computer-use and Dayflow status. Engine probes are cached for 30 s
+(`SUPER_STATUS_TTL`); `?refresh=1` bypasses the cache, and `POST /v1/super/cua/install`
+invalidates it. `/v1/providers` reads the same cache for the Hermes `configured` flag.
+
 ### `GET /v1/providers` → `provider.list`
 
 ```json

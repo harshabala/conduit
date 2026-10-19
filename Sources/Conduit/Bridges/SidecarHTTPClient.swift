@@ -197,10 +197,10 @@ actor SidecarHTTPClient {
 
     // MARK: Super REST
 
-    /// Dedicated Super status contract only (`GET /v1/super/status`).
-    /// Health may still embed a nested `super` blob for probes; Super UI does not use it.
-    func superStatus() async throws -> SuperStatusDTO {
-        let data = try await data(path: "/v1/super/status")
+    /// Dedicated Super status contract (`GET /v1/super/status`). The sidecar caches engine
+    /// probes for 30 s; `refresh` bypasses the cache (explicit user Refresh).
+    func superStatus(refresh: Bool = false) async throws -> SuperStatusDTO {
+        let data = try await data(path: refresh ? "/v1/super/status?refresh=1" : "/v1/super/status")
         return try decoder.decode(SuperStatusDTO.self, from: data)
     }
 

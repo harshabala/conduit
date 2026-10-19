@@ -11,8 +11,11 @@ import os
 import re
 import ssl
 import sys
+import threading
+import time
 import traceback
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional
@@ -61,6 +64,30 @@ except ImportError:
         cua_status = None  # type: ignore
         dayflow_timeline = None  # type: ignore
         install_cua_via_hermes = None  # type: ignore
+
+# Engine probes spawn `hermes` subprocesses (seconds each). The app polls /health every
+# few seconds, so health never probes; status and provider routes share a short cache.
+SUPER_STATUS_TTL = 30.0
+_super_cache_lock = threading.Lock()
+_super_cache: Dict[str, Any] = {"at": None, "value": None}
+
+
+def cached_super_status(now=time.monotonic) -> Optional[Dict[str, Any]]:
+    if not super_status:
+        return None
+    with _super_cache_lock:
+        at = _super_cache["at"]
+        if at is None or now() - at >= SUPER_STATUS_TTL:
+            _super_cache["value"] = super_status()
+            _super_cache["at"] = now()
+        return _super_cache["value"]
+
+
+def invalidate_super_status() -> None:
+    with _super_cache_lock:
+        _super_cache["at"] = None
+        _super_cache["value"] = None
+
 
 SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9_\-]{10,}"),
@@ -331,14 +358,15 @@ class Handler(BaseHTTPRequestHandler):
             }
             if SIDECAR_NONCE:
                 payload["nonce"] = SIDECAR_NONCE
-            if super_status:
-                try:
-                    payload["super"] = super_status()
-                except Exception as e:
-                    payload["super_error"] = str(e)
             self._send_json(200, payload)
             return
         if path == "/v1/providers":
+            try:
+                engines = cached_super_status() or {}
+            except Exception as e:
+                log(f"super status probe failed: {e}")
+                engines = {}
+            hermes_installed = bool((engines.get("hermes") or {}).get("installed"))
             self._send_json(
                 200,
                 {
@@ -362,14 +390,17 @@ class Handler(BaseHTTPRequestHandler):
                             "name": "Hermes Agent",
                             "provider": "hermes",
                             "model": "hermes-default",
-                            "configured": bool(hermes_status and hermes_status().get("installed")),
+                            "configured": hermes_installed,
                         },
                     ]
                 },
             )
             return
         if path == "/v1/super/status" and super_status:
-            self._send_json(200, super_status())
+            query = urllib.parse.parse_qs(self.path.partition("?")[2])
+            if query.get("refresh") == ["1"]:
+                invalidate_super_status()
+            self._send_json(200, cached_super_status())
             return
         if path.startswith("/v1/super/dayflow") and dayflow_timeline:
             self._send_json(200, dayflow_timeline(limit=50))
@@ -409,7 +440,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if path == "/v1/super/cua/install" and install_cua_via_hermes:
-            self._send_json(200, install_cua_via_hermes())
+            result = install_cua_via_hermes()
+            invalidate_super_status()
+            self._send_json(200, result)
             return
 
         if path == "/v1/super/hermes/chat" and hermes_chat:

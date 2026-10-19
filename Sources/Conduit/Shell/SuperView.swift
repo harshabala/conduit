@@ -17,11 +17,11 @@ final class SuperPanelModel: ObservableObject {
     /// Super REST uses RuntimeManager's already-authenticated `sidecarClient`.
     /// Do not re-sync port/token here (no empty-token overwrite).
     @MainActor
-    func refresh(client: SidecarHTTPClient) async {
+    func refresh(client: SidecarHTTPClient, force: Bool = false) async {
         busy = true
         defer { busy = false }
         do {
-            let status = try await client.superStatus()
+            let status = try await client.superStatus(refresh: force)
             hermesOK = status.hermes?.installed ?? false
             hermesVersion = status.hermes?.version ?? "—"
             cuaOK = status.cua?.installed ?? false
@@ -150,7 +150,7 @@ struct SuperView: View {
                 Spacer()
                 Button(panel.busy ? "…" : "Refresh") {
                     Task {
-                        await panel.refresh(client: runtime.sidecarClient)
+                        await panel.refresh(client: runtime.sidecarClient, force: true)
                     }
                 }
                 .font(.system(size: 11, weight: .regular))
