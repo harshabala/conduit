@@ -4,6 +4,17 @@ Format follows Keep a Changelog. Versions come from `VERSION`.
 
 ## [Unreleased]
 
+### Fixed (path to 10, 2026-10-19)
+- `/health` no longer spawns `hermes` subprocesses on every 5 s poll (a slow `hermes` made the app restart a healthy sidecar); engine status is cached for 30 s, with `?refresh=1` behind the Advanced tab's Refresh button.
+- The sidecar exits when the app crashes or is killed (`--exit-with-parent`), so no orphan keeps port 8742.
+- Open URL (R2) accepts only http(s); `mailto:` now always goes through Prepare email (R3).
+- Apps excluded from focus sensing are no longer written into the persisted session timeline.
+- `build.sh` bundles only self-contained `cua-driver`/`hermes` binaries, not wrapper scripts that point at the build machine's home.
+
+### Tests
+- Swift tests moved to Swift Testing and run with Command Line Tools (`scripts/swift_test.sh`); 39 tests now cover the action policy, computer-use consent binding, work graph and persistence via `@testable import Conduit`.
+- Sidecar tests 25 → 33 (engine-probe cache, parent watch).
+
 ### Security
 - Sidecar compares bearer tokens in constant time.
 - Sidecar caps request bodies at 4 MiB and rejects malformed `Content-Length` and non-object JSON.

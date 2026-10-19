@@ -9,10 +9,10 @@
 | Quarantined unreadable state | `*.json.corrupt-<unix time>` next to the original |
 
 ## Health
-`GET /health` on `127.0.0.1:8742` with `Authorization: Bearer <token>` returns `status`, `protocol_version`, `sidecar_version`, `nonce` and provider/Super status. The token is per launch and only the app knows it. To test the sidecar on its own, run `./scripts/smoke_protocol.sh` (isolated port 18742, own token).
+`GET /health` on `127.0.0.1:8742` with `Authorization: Bearer <token>` returns `status`, `protocol_version`, `sidecar_version` and `nonce`; it is cheap by design. Hermes/CUA/Dayflow status is at `GET /v1/super/status` (cached 30 s, `?refresh=1` to re-probe). The token is per launch and only the app knows it. To test the sidecar on its own, run `./scripts/smoke_protocol.sh` (isolated port 18742, own token).
 
 ## Symptoms
-- **Chat says runtime unhealthy / keeps restarting.** Read `sidecar.log`. Check `python3` is on PATH. Port 8742 busy: `lsof -nP -iTCP:8742 -sTCP:LISTEN`; the app never trusts a listener whose nonce differs, so quit the other process.
+- **Chat says runtime unhealthy / keeps restarting.** Read `sidecar.log`. Check `python3` is on PATH. Port 8742 busy: `lsof -nP -iTCP:8742 -sTCP:LISTEN`; the app never trusts a listener whose nonce differs, so quit the other process. Sidecars started by the app exit on their own within about a second of the app dying.
 - **401 from the sidecar.** Token mismatch means a stale sidecar from an old launch; quit it and relaunch (`./scripts/build.sh` does this).
 - **`missing_key` in chat.** Add a key in Settings; keys live in the Keychain.
 - **Hermes errors.** Super tab shows install status; run `hermes version` in a terminal.
