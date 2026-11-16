@@ -32,7 +32,12 @@ fi
 
 python3 "$ROOT/Sidecar/conduit_runtime/server.py" --port "$PORT" >"$LOG_FILE" 2>&1 &
 echo $! > "$PID_FILE"
-sleep 0.6
+# Wait for the port instead of guessing a delay (a loaded machine can take seconds to import).
+for _ in $(seq 1 100); do
+  if curl -s -o /dev/null --max-time 1 "http://127.0.0.1:${PORT}/health"; then break; fi
+  kill -0 "$(cat "$PID_FILE")" 2>/dev/null || break
+  sleep 0.1
+done
 
 if ! kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
   echo "FAIL: sidecar did not start on port $PORT"
