@@ -1,3 +1,4 @@
+import ConduitCore
 import Foundation
 
 /// Action propose / approve / reject / execute pipeline + computer-use consent gate.
@@ -143,6 +144,52 @@ final class ActionPipeline {
         return true
     }
 
+    // MARK: - Goal step approvals
+
+    /// Turns a sidecar inbox approval into a normal action: same risk policy, same audit log.
+    /// Returns nil when one is already pending for that step or the tier needs no approval here.
+    @discardableResult
+    func proposeGoalApproval(on model: AppModel, item: InboxItemDTO) -> ConduitAction? {
+        let key = GoalApprovalKey.make(goalID: item.goalID, stepID: item.stepID, fingerprint: item.fingerprint)
+        if model.actionLog.contains(where: { $0.targetFingerprint == key && $0.status == .awaitingApproval }) {
+            return nil
+        }
+        guard let risk = RiskClass(rawValue: item.risk) else { return nil }
+        let detail = "Goal: \(item.goalTitle). Reads: \(item.reads.joined(separator: ", ").nonEmptyOr("nothing")). "
+            + "Writes: \(item.writes.joined(separator: ", ").nonEmptyOr("nothing"))."
+        let action = ConduitAction.propose(
+            kind: .goalStep,
+            title: item.stepTitle,
+            detail: detail,
+            payload: .text(item.stepTitle),
+            risk: risk,
+            objectiveID: nil,
+            planStepID: nil,
+            sessionID: model.sessionID,
+            fingerprint: key
+        )
+        // Only tiers the policy holds for approval become a card; anything else is not ours to run.
+        guard action.status == .awaitingApproval else { return nil }
+        model.actionLog.insert(action, at: 0)
+        persist(on: model)
+        return action
+    }
+
+    private func decideGoalStep(on model: AppModel, index idx: Int, approve: Bool) {
+        let action = model.actionLog[idx]
+        model.actionLog[idx].decidedAt = Date()
+        if approve {
+            model.actionLog[idx].status = .succeeded
+            model.actionLog[idx].completedAt = Date()
+            model.actionLog[idx].evidence = "Owner approved this goal step; the runtime runs it"
+        } else {
+            model.actionLog[idx].status = .cancelled
+            model.actionLog[idx].errorMessage = "Rejected by user"
+        }
+        persist(on: model)
+        model.sendGoalDecision(actionID: action.id, key: action.targetFingerprint, approve: approve)
+    }
+
     // MARK: - Propose / approve / reject / execute
 
     @discardableResult
@@ -212,6 +259,12 @@ final class ActionPipeline {
             return
         }
 
+        if model.actionLog[idx].kind == .goalStep {
+            guard model.actionLog[idx].status == .awaitingApproval else { return }
+            decideGoalStep(on: model, index: idx, approve: true)
+            return
+        }
+
         // Invalidate if focus/target fingerprint changed for insert-text
         let currentFP = ActionExecutor.fingerprint(
             kind: model.actionLog[idx].kind,
@@ -235,6 +288,11 @@ final class ActionPipeline {
 
     func rejectAction(on model: AppModel, id: String) {
         guard let idx = model.actionLog.firstIndex(where: { $0.id == id }) else { return }
+        if model.actionLog[idx].kind == .goalStep {
+            guard model.actionLog[idx].status == .awaitingApproval else { return }
+            decideGoalStep(on: model, index: idx, approve: false)
+            return
+        }
         let wasCU = isComputerUseConsent(model.actionLog[idx])
         model.actionLog[idx].status = .cancelled
         model.actionLog[idx].decidedAt = Date()
@@ -310,6 +368,12 @@ final class ActionPipeline {
             return "Select and copy the text manually"
         case .computerUseConsent:
             return "Approve computer use under Actions, then send or run again"
+        case .goalStep:
+            return "Open the goal folder and do the step yourself"
         }
     }
+}
+
+private extension String {
+    func nonEmptyOr(_ fallback: String) -> String { isEmpty ? fallback : self }
 }

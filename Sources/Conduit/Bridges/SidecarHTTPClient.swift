@@ -226,6 +226,18 @@ actor SidecarHTTPClient {
         return String(data: data, encoding: .utf8) ?? ""
     }
 
+    // MARK: Goals
+
+    func goalInbox() async throws -> [InboxItemDTO] {
+        let data = try await data(path: "/v1/goals/inbox")
+        return try decoder.decode(GoalInboxResponse.self, from: data).items
+    }
+
+    /// `body` carries `decision` plus `approval_ref`/`fingerprint` (approve) or `answer`.
+    func resolveGoalStep(goalID: String, stepID: String, body: [String: Any]) async throws {
+        _ = try await post(path: "/v1/goals/\(goalID)/steps/\(stepID)/resolve", body: body)
+    }
+
     // MARK: Private HTTP helpers (custom session)
 
     private func data(path: String) async throws -> Data {

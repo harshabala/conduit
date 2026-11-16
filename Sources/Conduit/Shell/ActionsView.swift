@@ -26,6 +26,35 @@ struct ActionsView: View {
                     }
                 }
 
+                // Goal questions: steps the background engine cannot continue without an answer
+                let questions = appModel.goalInbox.filter { !$0.isApproval }
+                if !questions.isEmpty {
+                    sectionTitle("Goals need an answer")
+                    ForEach(questions) { item in
+                        ConduitCard {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(item.goalTitle)
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(ConduitTheme.mute)
+                                Text(item.question ?? item.stepTitle)
+                                    .font(.system(size: 13))
+                                    .foregroundStyle(ConduitTheme.ink)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                ConduitField(
+                                    title: "Your answer",
+                                    text: Binding(
+                                        get: { appModel.goalAnswerDrafts[item.id] ?? "" },
+                                        set: { appModel.goalAnswerDrafts[item.id] = $0 }
+                                    )
+                                )
+                                ConduitSecondaryButton(title: "Send answer") {
+                                    appModel.answerGoalQuestion(item)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 2. Quick actions (collapsed by default via DisclosureGroup)
                 DisclosureGroup {
                     quickActions

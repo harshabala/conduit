@@ -6,6 +6,7 @@ Format follows Keep a Changelog. Versions come from `VERSION`.
 
 ### Added (north star, 2026-11-16)
 - Owner profile: a short questionnaire in Settings stores target roles, locations, salary floor, constraints, base CV text and writing samples as plain private files under `Application Support/Conduit/Profile/`; unreadable files are set aside, never overwritten.
+- Goal engine in the sidecar (`goals.py`, `--state-dir`): plans of steps with declared reads, writes and risk tier, run in the background, resumable after quit or kill, one inbox of items needing the owner. Approval-tier steps (R2/R3) run only after the app approves them through the existing approval policy and audit log (new `goalStep` action kind); R4 never runs. New routes `/v1/goals*` use the per-launch token.
 - Per-goal workspace folders `Goals/<goal id>/files/` with goal-id and path-escape checks (`GoalWorkspace`).
 
 ### Fixed (path to 10, 2026-10-19)

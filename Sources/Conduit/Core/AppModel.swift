@@ -185,6 +185,12 @@ final class AppModel: ObservableObject {
     @Published var profile: ProfileBundle = ProfileBundle()
     @Published var profileNotice: String? = nil
 
+    // Goal inbox (steps the sidecar is holding for the owner)
+    @Published var goalInbox: [InboxItemDTO] = []
+    @Published var goalAnswerDrafts: [String: String] = [:]
+    /// Set by RuntimeManager; delivers an owner decision to the sidecar.
+    var goalResolver: (@Sendable (String, String, [String: Any]) async -> Bool)?
+
     /// Identities shown during first-run onboarding (no Hermes shortcut).
     static let onboardingIdentities: [IdentityID] = [.workFast, .deepWork]
 
@@ -259,6 +265,35 @@ final class AppModel: ObservableObject {
         } catch {
             profileNotice = "Profile not saved: \(error.localizedDescription)"
             return false
+        }
+    }
+
+    /// Delivers an approve/reject decided in the action pipeline. `key` is a `GoalApprovalKey`.
+    func sendGoalDecision(actionID: String, key: String, approve: Bool) {
+        guard let parsed = GoalApprovalKey.parse(key), let resolver = goalResolver else { return }
+        var body: [String: Any] = ["decision": approve ? "approve" : "reject", "approval_ref": actionID]
+        if approve { body["fingerprint"] = parsed.fingerprint }
+        Task { [weak self] in
+            let ok = await resolver(parsed.goalID, parsed.stepID, body)
+            if !ok {
+                await MainActor.run { self?.actionFeedback = "Could not deliver the decision to the runtime" }
+            }
+        }
+    }
+
+    func answerGoalQuestion(_ item: InboxItemDTO) {
+        let text = (goalAnswerDrafts[item.id] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, let resolver = goalResolver else { return }
+        Task { [weak self] in
+            let ok = await resolver(item.goalID, item.stepID, ["decision": "answer", "answer": text])
+            await MainActor.run {
+                if ok {
+                    self?.goalAnswerDrafts[item.id] = nil
+                    self?.goalInbox.removeAll { $0.id == item.id }
+                } else {
+                    self?.actionFeedback = "Could not send your answer"
+                }
+            }
         }
     }
 

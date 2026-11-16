@@ -85,6 +85,7 @@ Missing:
   the owner.
 - Each step declares what it reads, what it writes and its risk tier before it runs.
 - **Done when:** a three-step goal survives an app restart mid-run and finishes.
+- 2026-11-16: built. Sidecar `goals.py`: plan of steps (states waiting, running, needs_owner, done, failed), each declaring reads, writes and risk before it can be planned; a step can touch only its declared paths. R0/R1 run alone; R2/R3 park as `needs_owner` and run only after `resolve` carries the id of an action the app approved in its own `ActionPolicy` and audit log plus the step fingerprint; R4 is blocked. State is plain files (`Goals/<id>/goal.json`, `events.jsonl`, `files/`), saved atomically; a state-dir lock stops two engines running one folder. Routes `/v1/goals`, `/v1/goals/inbox`, `/v1/goals/<id>/steps/<sid>/resolve` sit behind the existing token. The app polls the inbox, turns approval items into `goalStep` actions (never executed by `ActionExecutor`) and shows questions under Actions. Verified by `./scripts/verify.sh`: `test_goals.py` includes a goal whose worker process is SIGKILLed mid-step, restarted, and finishes (finished steps not redone, interrupted step retried, an interrupted approval-tier step asks again). Only harmless `demo.*` step kinds exist; nothing plans real goals yet and the UI was not looked at on screen. Limits: one worker runs steps one at a time; no cancel; goals are created by API only.
 
 ### 4. Read the work
 - Read the open tabs of the owner's browser (title, URL, visible text) with consent per browser,

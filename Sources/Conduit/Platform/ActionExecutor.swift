@@ -49,6 +49,10 @@ enum ActionExecutor {
             throw ActionExecutorError.blocked(
                 "Computer-use consent is not executable via ActionExecutor"
             )
+        case .goalStep:
+            throw ActionExecutorError.blocked(
+                "Goal steps run in the runtime after approval, never via ActionExecutor"
+            )
         }
     }
 

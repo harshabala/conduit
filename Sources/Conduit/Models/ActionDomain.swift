@@ -12,6 +12,8 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
     case copyToClipboard
     /// R3 consent gate for Hermes computer-use; never executed by ActionExecutor.
     case computerUseConsent
+    /// Approval of one background goal step; never executed by ActionExecutor (the sidecar runs it).
+    case goalStep
 
     var id: String { rawValue }
 
@@ -25,6 +27,7 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .prepareMailto: return "Prepare email draft"
         case .copyToClipboard: return "Copy to clipboard"
         case .computerUseConsent: return "Computer use consent"
+        case .goalStep: return "Goal step approval"
         }
     }
 
@@ -38,6 +41,7 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .insertTextFrontApp: return .r2Reversible
         case .prepareMailto: return .r3External // external compose surface
         case .computerUseConsent: return .r3External
+        case .goalStep: return .r3External // real tier comes from the step's declaration
         }
     }
 
@@ -51,6 +55,7 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .prepareMailto: return "envelope"
         case .copyToClipboard: return "doc.on.clipboard"
         case .computerUseConsent: return "desktopcomputer"
+        case .goalStep: return "checklist"
         }
     }
 }

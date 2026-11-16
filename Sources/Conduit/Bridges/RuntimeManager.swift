@@ -56,6 +56,7 @@ final class RuntimeManager: ObservableObject {
                     appModel.statusDetail = "Runtime ready"
                 }
                 startHealthLoop()
+                startGoalInboxLoop()
             } catch {
                 ConduitLog.error("Sidecar start failed: \(error.localizedDescription)")
                 await MainActor.run {
@@ -68,6 +69,7 @@ final class RuntimeManager: ObservableObject {
 
     func stop() {
         healthTask?.cancel()
+        goalTask?.cancel()
         streamTask?.cancel()
         if let process, process.isRunning {
             process.terminate()
@@ -265,7 +267,8 @@ final class RuntimeManager: ObservableObject {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         // --exit-with-parent: the sidecar stops itself if this app crashes or is killed.
-        process.arguments = ["python3", script.path, "--port", "\(port)", "--exit-with-parent"]
+        process.arguments = ["python3", script.path, "--port", "\(port)", "--exit-with-parent",
+                             "--state-dir", ProfileService.goalsRoot.path]
         process.environment = env
         process.standardOutput = FileHandle.nullDevice
         process.standardError = openSidecarLog()
@@ -316,6 +319,36 @@ final class RuntimeManager: ObservableObject {
             try await Task.sleep(nanoseconds: 250_000_000)
         }
         throw RuntimeClientError.unhealthy
+    }
+
+    private var goalTask: Task<Void, Never>?
+
+    /// Polls the goal inbox; approval items become actions in the normal approval policy.
+    private func startGoalInboxLoop() {
+        goalTask?.cancel()
+        let client = self.client
+        appModel?.goalResolver = { goalID, stepID, body in
+            do {
+                try await client.resolveGoalStep(goalID: goalID, stepID: stepID, body: body)
+                return true
+            } catch {
+                ConduitLog.error("Goal decision failed: \(error.localizedDescription)")
+                return false
+            }
+        }
+        goalTask = Task { [weak self] in
+            while !Task.isCancelled {
+                if let self, let appModel = self.appModel, let items = try? await client.goalInbox() {
+                    await MainActor.run {
+                        appModel.goalInbox = items
+                        for item in items where item.isApproval {
+                            appModel.actions.proposeGoalApproval(on: appModel, item: item)
+                        }
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+            }
+        }
     }
 
     private func startHealthLoop() {
