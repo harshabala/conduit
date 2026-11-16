@@ -65,6 +65,15 @@ except ImportError:
         dayflow_timeline = None  # type: ignore
         install_cua_via_hermes = None  # type: ignore
 
+# Goal engine (durable background goals). Created in main() when --state-dir is given.
+try:
+    import goals as goals_mod
+except ImportError:
+    from conduit_runtime import goals as goals_mod  # type: ignore
+
+GOAL_ENGINE: Optional[goals_mod.GoalEngine] = None
+_GOAL_PATH = re.compile(r"^/v1/goals/(goal_[0-9a-f]{12})(?:/steps/(s[0-9]{1,2})/resolve)?$")
+
 # Engine probes spawn `hermes` subprocesses (seconds each). The app polls /health every
 # few seconds, so health never probes; status and provider routes share a short cache.
 SUPER_STATUS_TTL = 30.0
@@ -340,6 +349,52 @@ class Handler(BaseHTTPRequestHandler):
         self._send_json(401, {"error": "unauthorized"})
         return False
 
+    def _goals_get(self, path: str) -> None:
+        if GOAL_ENGINE is None:
+            self._send_json(503, {"error": "goals_unavailable"})
+            return
+        if path == "/v1/goals":
+            self._send_json(200, {"goals": GOAL_ENGINE.list_goals()})
+        elif path == "/v1/goals/inbox":
+            self._send_json(200, {"items": GOAL_ENGINE.inbox()})
+        else:
+            m = _GOAL_PATH.match(path)
+            if not m or m.group(2):
+                self._send_json(404, {"error": "not_found"})
+                return
+            try:
+                self._send_json(200, GOAL_ENGINE.get_goal(m.group(1)))
+            except goals_mod.GoalError as e:
+                self._send_json(404, {"error": e.code})
+
+    def _goals_post(self, path: str, req: dict) -> None:
+        if GOAL_ENGINE is None:
+            self._send_json(503, {"error": "goals_unavailable"})
+            return
+        try:
+            if path == "/v1/goals":
+                self._send_json(200, GOAL_ENGINE.create_goal(req.get("title"), req.get("steps")))
+                return
+            m = _GOAL_PATH.match(path)
+            if not m or not m.group(2):
+                self._send_json(404, {"error": "not_found"})
+                return
+            view = GOAL_ENGINE.resolve(
+                m.group(1),
+                m.group(2),
+                req.get("decision"),
+                approval_ref=req.get("approval_ref"),
+                fingerprint=req.get("fingerprint"),
+                answer=req.get("answer"),
+            )
+            self._send_json(200, view)
+        except goals_mod.NotFound as e:
+            self._send_json(404, {"error": e.code})
+        except goals_mod.InvalidState as e:
+            self._send_json(409, {"error": e.code, "message": e.message})
+        except goals_mod.GoalError as e:
+            self._send_json(400, {"error": e.code, "message": e.message})
+
     def do_OPTIONS(self) -> None:
         # Native app only — no browser CORS
         self.send_response(204)
@@ -359,6 +414,9 @@ class Handler(BaseHTTPRequestHandler):
             if SIDECAR_NONCE:
                 payload["nonce"] = SIDECAR_NONCE
             self._send_json(200, payload)
+            return
+        if path == "/v1/goals" or path.startswith("/v1/goals/"):
+            self._goals_get(path)
             return
         if path == "/v1/providers":
             try:
@@ -437,6 +495,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not isinstance(req, dict):
             self._send_json(400, {"error": "invalid_json"})
+            return
+
+        if path == "/v1/goals" or path.startswith("/v1/goals/"):
+            self._goals_post(path, req)
             return
 
         if path == "/v1/super/cua/install" and install_cua_via_hermes:
@@ -541,6 +603,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Conduit runtime sidecar")
     parser.add_argument("--port", type=int, default=8742)
     parser.add_argument("--host", default="127.0.0.1", help="Loopback addresses only")
+    parser.add_argument("--state-dir", help="Absolute folder for goal state and files; enables the goal engine")
     parser.add_argument("--exit-with-parent", action="store_true", help="Exit when the spawning app process goes away")
     args = parser.parse_args()
     if not is_loopback_host(args.host):
@@ -548,6 +611,12 @@ def main() -> None:
         parser.error("--host must be a loopback address (127.0.0.1, ::1 or localhost)")
     if not 0 <= args.port <= 65535:
         parser.error("--port must be between 0 (ephemeral) and 65535")
+    if args.state_dir:
+        if not os.path.isabs(args.state_dir):
+            parser.error("--state-dir must be an absolute path")
+        global GOAL_ENGINE
+        GOAL_ENGINE = goals_mod.GoalEngine(args.state_dir)
+        GOAL_ENGINE.start()
     if args.exit_with_parent:
         watch_parent(os.getppid())
     httpd = ThreadingHTTPServer((args.host, args.port), Handler)
