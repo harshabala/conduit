@@ -1,3 +1,4 @@
+import Foundation
 @testable import Conduit
 import Testing
 
@@ -26,6 +27,21 @@ import Testing
         #expect(ActionKind.computerUseConsent.defaultRisk == .r3External)
         for kind in ActionKind.allCases {
             #expect(kind.defaultRisk != .r4High, "allowlisted kinds are never hard-blocked by default")
+        }
+    }
+
+    /// Same table the sidecar goal engine is tested against (docs/contracts/risk-gate.json).
+    @Test func policyMatchesSharedRiskGateTable() throws {
+        let url = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/contracts/risk-gate.json")
+        let json = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        let tiers = try #require(json["tiers"] as? [String: [String: Bool]])
+        #expect(Set(tiers.keys) == Set(RiskClass.allCases.map(\.rawValue)))
+        for risk in RiskClass.allCases {
+            let rule = try #require(tiers[risk.rawValue])
+            #expect(ActionPolicy.requiresImmediateApproval(risk) == rule["requires_approval"], "\(risk)")
+            #expect(ActionPolicy.isHardBlocked(risk) == rule["blocked"], "\(risk)")
         }
     }
 

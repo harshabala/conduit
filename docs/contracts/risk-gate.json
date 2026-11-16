@@ -1,0 +1,10 @@
+{
+  "comment": "Single source of truth for the risk gate. Swift ActionPolicy and the sidecar goal engine are both tested against this file.",
+  "tiers": {
+    "R0": {"requires_approval": false, "blocked": false},
+    "R1": {"requires_approval": false, "blocked": false},
+    "R2": {"requires_approval": true, "blocked": false},
+    "R3": {"requires_approval": true, "blocked": false},
+    "R4": {"requires_approval": true, "blocked": true}
+  }
+}
