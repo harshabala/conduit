@@ -77,6 +77,7 @@ Missing:
 - A per-goal workspace folder where Conduit keeps what it makes. Everything is plain files the
   owner can open.
 - **Done when:** the profile is filled by a short questionnaire and survives restart.
+- 2026-11-16: built. `ConduitCore` holds `OwnerProfile`, `ProfileStore` (plain files `Profile/profile.json`, `base-cv.txt`, `writing-samples/sample-NN.txt`, private 0600/0700, atomic writes, unreadable files set aside as `.corrupt-<time>`), `ProfileQuestionnaire` and `GoalWorkspace` (`Goals/<id>/files/`, id and path escape checks). Settings has a "Your profile" questionnaire. Verified by 13 Swift tests (load, save, corrupt file, non-UTF-8 CV, restart through a fresh store, workspace path safety) via `./scripts/verify.sh`. The questionnaire UI compiles but was not looked at on screen (no screen grant in the agent shell); the owner should open Settings and fill it once.
 
 ### 3. Goal engine
 - A goal becomes a plan of steps with states (waiting, running, needs the owner, done, failed),

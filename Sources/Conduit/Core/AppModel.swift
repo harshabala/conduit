@@ -181,6 +181,10 @@ final class AppModel: ObservableObject {
     @Published var actionDraftSubject: String = ""
     @Published var isExecutingAction: Bool = false
 
+    // Owner profile (plain files under Application Support/Conduit/Profile)
+    @Published var profile: ProfileBundle = ProfileBundle()
+    @Published var profileNotice: String? = nil
+
     /// Identities shown during first-run onboarding (no Hermes shortcut).
     static let onboardingIdentities: [IdentityID] = [.workFast, .deepWork]
 
@@ -228,10 +232,33 @@ final class AppModel: ObservableObject {
         sessions = graph.sessions
         activeObjectiveID = graph.activeID
         actionLog = actions.load()
+        loadProfile()
 
         // Ensure chat session is linked if objective active
         if let objID = activeObjectiveID {
             workGraph.linkSessionToObjective(on: self, objectiveID: objID)
+        }
+    }
+
+    func loadProfile() {
+        let result = ProfileService.store.load()
+        profile = result.bundle
+        profileNotice = result.quarantined.isEmpty
+            ? nil
+            : "Some profile files could not be read and were kept aside: \(result.quarantined.joined(separator: ", "))"
+    }
+
+    /// Returns true when the profile was written to disk.
+    @discardableResult
+    func saveProfile(_ bundle: ProfileBundle) -> Bool {
+        do {
+            try ProfileService.store.save(bundle)
+            profile = bundle
+            profileNotice = nil
+            return true
+        } catch {
+            profileNotice = "Profile not saved: \(error.localizedDescription)"
+            return false
         }
     }
 

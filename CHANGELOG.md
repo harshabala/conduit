@@ -4,6 +4,10 @@ Format follows Keep a Changelog. Versions come from `VERSION`.
 
 ## [Unreleased]
 
+### Added (north star, 2026-11-16)
+- Owner profile: a short questionnaire in Settings stores target roles, locations, salary floor, constraints, base CV text and writing samples as plain private files under `Application Support/Conduit/Profile/`; unreadable files are set aside, never overwritten.
+- Per-goal workspace folders `Goals/<goal id>/files/` with goal-id and path-escape checks (`GoalWorkspace`).
+
 ### Fixed (path to 10, 2026-10-19)
 - `/health` no longer spawns `hermes` subprocesses on every 5 s poll (a slow `hermes` made the app restart a healthy sidecar); engine status is cached for 30 s, with `?refresh=1` behind the Advanced tab's Refresh button.
 - The sidecar exits when the app crashes or is killed (`--exit-with-parent`), so no orphan keeps port 8742.

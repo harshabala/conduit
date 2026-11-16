@@ -8,6 +8,9 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: ConduitTheme.space3) {
+                sectionHeader("Your profile", subtitle: "CV, target roles and limits for goals.")
+                ProfileView(appModel: appModel)
+
                 sectionHeader("Identity", subtitle: "Used for the next message.")
                 identitySection
 
