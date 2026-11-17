@@ -1,0 +1,226 @@
+[
+ {
+  "title": "Product Manager",
+  "company": "Northwind Health",
+  "location": "London",
+  "link": "https://jobs.example.test/northwind-health/1000",
+  "description": "Own the product roadmap, run discovery with customers, write PRDs, work with engineering and design, analyse metrics and SQL dashboards.",
+  "state": "open"
+ },
+ {
+  "title": "Senior Product Manager",
+  "company": "Brightpath",
+  "location": "Remote",
+  "link": "https://jobs.example.test/brightpath/1001",
+  "description": "Lead stakeholder management, prioritise a backlog, define KPIs, run A/B experiments, partner with data science.",
+  "state": "open"
+ },
+ {
+  "title": "Associate Product Manager",
+  "company": "Lumen Labs",
+  "location": "Berlin",
+  "link": "https://jobs.example.test/lumen-labs/1002",
+  "description": "Drive go-to-market with sales, customer interviews, roadmap, agile delivery, user research and analytics.",
+  "state": "closed"
+ },
+ {
+  "title": "Product Manager, Growth",
+  "company": "Originflow",
+  "location": "Remote",
+  "link": "https://jobs.example.test/originflow/1003",
+  "description": "Healthcare product: regulatory awareness, discovery, roadmap, cross-functional leadership, stakeholder communication.",
+  "state": "open"
+ },
+ {
+  "title": "Technical Product Manager",
+  "company": "Tidewater",
+  "location": "London",
+  "link": "https://jobs.example.test/tidewater/1004",
+  "description": "Own the product roadmap, run discovery with customers, write PRDs, work with engineering and design, analyse metrics and SQL dashboards.",
+  "state": "open"
+ },
+ {
+  "title": "Product Manager",
+  "company": "Harbor AI",
+  "location": "Manchester",
+  "link": "https://jobs.example.test/harbor-ai/1005",
+  "description": "Lead stakeholder management, prioritise a backlog, define KPIs, run A/B experiments, partner with data science.",
+  "state": "open"
+ },
+ {
+  "title": "Senior Product Manager",
+  "company": "Kestrel Pay",
+  "location": "Remote",
+  "link": "https://jobs.example.test/kestrel-pay/1006",
+  "description": "Drive go-to-market with sales, customer interviews, roadmap, agile delivery, user research and analytics.",
+  "state": "open"
+ },
+ {
+  "title": "Associate Product Manager",
+  "company": "Alder & Co",
+  "location": "Berlin",
+  "link": "https://jobs.example.test/alder-co/1007",
+  "description": "Healthcare product: regulatory awareness, discovery, roadmap, cross-functional leadership, stakeholder communication.",
+  "state": "dead"
+ },
+ {
+  "title": "Product Manager, Growth",
+  "company": "Fernbank",
+  "location": "London",
+  "link": "https://jobs.example.test/fernbank/1008",
+  "description": "Own the product roadmap, run discovery with customers, write PRDs, work with engineering and design, analyse metrics and SQL dashboards.",
+  "state": "open"
+ },
+ {
+  "title": "Technical Product Manager",
+  "company": "Quillstack",
+  "location": "Remote",
+  "link": "https://jobs.example.test/quillstack/1009",
+  "description": "Lead stakeholder management, prioritise a backlog, define KPIs, run A/B experiments, partner with data science.",
+  "state": "open"
+ },
+ {
+  "title": "Product Manager",
+  "company": "Meridian Cloud",
+  "location": "London",
+  "link": "https://jobs.example.test/meridian-cloud/1010",
+  "description": "Drive go-to-market with sales, customer interviews, roadmap, agile delivery, user research and analytics.",
+  "state": "open"
+ },
+ {
+  "title": "Senior Product Manager",
+  "company": "Sparrow Retail",
+  "location": "Remote",
+  "link": "https://jobs.example.test/sparrow-retail/1011",
+  "description": "Healthcare product: regulatory awareness, discovery, roadmap, cross-functional leadership, stakeholder communication.",
+  "state": "open"
+ },
+ {
+  "title": "Associate Product Manager",
+  "company": "Oakline",
+  "location": "Berlin",
+  "link": "https://jobs.example.test/oakline/1012",
+  "description": "Own the product roadmap, run discovery with customers, write PRDs, work with engineering and design, analyse metrics and SQL dashboards.",
+  "state": "open"
+ },
+ {
+  "title": "Product Manager, Growth",
+  "company": "Vantage Bio",
+  "location": "Remote",
+  "link": "https://jobs.example.test/vantage-bio/1013",
+  "description": "Lead stakeholder management, prioritise a backlog, define KPIs, run A/B experiments, partner with data science.",
+  "state": "open"
+ },
+ {
+  "title": "Technical Product Manager",
+  "company": "Pinecrest",
+  "location": "London",
+  "link": "https://jobs.example.test/pinecrest/1014",
+  "description": "Drive go-to-market with sales, customer interviews, roadmap, agile delivery, user research and analytics.",
+  "state": "open"
+ },
+ {
+  "title": "Product Manager",
+  "company": "Zephyr Data",
+  "location": "Manchester",
+  "link": "https://jobs.example.test/zephyr-data/1015",
+  "description": "Healthcare product: regulatory awareness, discovery, roadmap, cross-functional leadership, stakeholder communication.",
+  "state": "open"
+ },
+ {
+  "title": "Senior Product Manager",
+  "company": "Marlow",
+  "location": "Remote",
+  "link": "https://jobs.example.test/marlow/1016",
+  "description": "Own the product roadmap, run discovery with customers, write PRDs, work with engineering and design, analyse metrics and SQL dashboards.",
+  "state": "open"
+ },
+ {
+  "title": "Associate Product Manager",
+  "company": "Cobalt Works",
+  "location": "Berlin",
+  "link": "https://jobs.example.test/cobalt-works/1017",
+  "description": "Lead stakeholder management, prioritise a backlog, define KPIs, run A/B experiments, partner with data science.",
+  "state": "open"
+ },
+ {
+  "title": "Product Manager, Growth",
+  "company": "Juniper",
+  "location": "London",
+  "link": "https://jobs.example.test/juniper/1018",
+  "description": "Drive go-to-market with sales, customer interviews, roadmap, agile delivery, user research and analytics.",
+  "state": "open"
+ },
+ {
+  "title": "Technical Product Manager",
+  "company": "Ashgrove",
+  "location": "Remote",
+  "link": "https://jobs.example.test/ashgrove/1019",
+  "description": "Healthcare product: regulatory awareness, discovery, roadmap, cross-functional leadership, stakeholder communication.",
+  "state": "open"
+ },
+ {
+  "title": "Product Manager",
+  "company": "Redwood Ops",
+  "location": "London",
+  "link": "https://jobs.example.test/redwood-ops/1020",
+  "description": "Own the product roadmap, run discovery with customers, write PRDs, work with engineering and design, analyse metrics and SQL dashboards.",
+  "state": "open"
+ },
+ {
+  "title": "Senior Product Manager",
+  "company": "Solace",
+  "location": "Remote",
+  "link": "https://jobs.example.test/solace/1021",
+  "description": "Lead stakeholder management, prioritise a backlog, define KPIs, run A/B experiments, partner with data science.",
+  "state": "open"
+ },
+ {
+  "title": "Associate Product Manager",
+  "company": "Tamarind",
+  "location": "Berlin",
+  "link": "https://jobs.example.test/tamarind/1022",
+  "description": "Drive go-to-market with sales, customer interviews, roadmap, agile delivery, user research and analytics.",
+  "state": "open"
+ },
+ {
+  "title": "Product Manager, Growth",
+  "company": "Umbra",
+  "location": "Remote",
+  "link": "https://jobs.example.test/umbra/1023",
+  "description": "Healthcare product: regulatory awareness, discovery, roadmap, cross-functional leadership, stakeholder communication.",
+  "state": "open"
+ },
+ {
+  "title": "Technical Product Manager",
+  "company": "Willow Systems",
+  "location": "London",
+  "link": "https://jobs.example.test/willow-systems/1024",
+  "description": "Own the product roadmap, run discovery with customers, write PRDs, work with engineering and design, analyse metrics and SQL dashboards.",
+  "state": "open"
+ },
+ {
+  "title": "Software Engineer",
+  "company": "Quillstack",
+  "location": "London",
+  "link": "https://jobs.example.test/other/2000",
+  "description": "Not a product role.",
+  "state": "open"
+ },
+ {
+  "title": "Data Analyst",
+  "company": "Fernbank",
+  "location": "London",
+  "link": "https://jobs.example.test/other/2001",
+  "description": "Not a product role.",
+  "state": "open"
+ },
+ {
+  "title": "Sales Executive",
+  "company": "Oakline",
+  "location": "London",
+  "link": "https://jobs.example.test/other/2002",
+  "description": "Not a product role.",
+  "state": "open"
+ }
+]

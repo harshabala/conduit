@@ -48,6 +48,7 @@ MAX_STEPS = 20
 MAX_PATHS = 10
 MAX_PARAMS_BYTES = 10_000
 MAX_ANSWER_CHARS = 10_000
+MAX_INPUT_CHARS = 200_000
 _GOAL_ID = re.compile(r"^goal_[0-9a-f]{12}$")
 _STEP_ID = re.compile(r"^s[0-9]{1,2}$")
 _APPROVAL_REF = re.compile(r"^[A-Za-z0-9_\-]{3,64}$")
@@ -84,12 +85,17 @@ def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def safe_relative_path(raw: Any) -> str:
-    """A path inside a goal's ``files/`` folder: relative, no ``..``, no hidden or odd parts."""
+def safe_relative_path(raw: Any, allow_dir: bool = False) -> str:
+    """A path inside a goal's ``files/`` folder: relative, no ``..``, no hidden or odd parts.
+
+    With ``allow_dir`` a trailing ``/`` declares a folder scope (anything under it).
+    """
     if not isinstance(raw, str) or not raw or len(raw) > 200:
         raise PlanError("paths must be non-empty strings")
     if raw.startswith("/") or "\\" in raw or "\x00" in raw:
         raise PlanError(f"path not allowed: {raw!r}")
+    if raw.endswith("/") and allow_dir:
+        return safe_relative_path(raw[:-1]) + "/"
     parts = raw.split("/")
     for part in parts:
         if part in ("", ".", "..") or not _PATH_PART.match(part):
@@ -117,16 +123,30 @@ def step_fingerprint(step: Dict[str, Any]) -> str:
 class StepContext:
     """What a running step may touch: only the paths it declared, only inside ``files/``."""
 
-    def __init__(self, files_dir: Path, step: Dict[str, Any], attempt: int):
+    def __init__(
+        self,
+        files_dir: Path,
+        step: Dict[str, Any],
+        attempt: int,
+        providers: Optional[Dict[str, Any]] = None,
+        today: Optional[str] = None,
+    ):
         self._files = files_dir
+        self._providers = providers or {}
+        self.today = today or time.strftime("%Y-%m-%d", time.gmtime())
         self.step = step
         self.attempt = attempt
         self.params: Dict[str, Any] = step["params"]
         self.answer: Optional[str] = step.get("answer")
 
+    def provider(self, name: str) -> Any:
+        if name not in self._providers:
+            raise KeyError(f"unknown provider {name!r}")
+        return self._providers[name]
+
     def _resolve(self, rel: str, declared: List[str], verb: str) -> Path:
         rel = safe_relative_path(rel)
-        if rel not in declared:
+        if not any(rel == d or (d.endswith("/") and rel.startswith(d)) for d in declared):
             raise PermissionError(f"step did not declare that it {verb} {rel!r}")
         path = (self._files / rel).resolve()
         base = self._files.resolve()
@@ -153,6 +173,10 @@ class StepKind:
     run: Callable[[StepContext], Optional[str]]
     min_risk: str = "R0"
     asks_owner: bool = False  # needs a typed answer from the owner before it runs
+    # Risk floor that depends on the step's params and the available providers (e.g. network use).
+    min_risk_for: Optional[Callable[[Dict[str, Any], Dict[str, Any]], str]] = None
+    # Text shown to the owner in the inbox, computed from the goal's files when the step parks.
+    describe: Optional[Callable[[Path, Dict[str, Any]], Optional[str]]] = None
 
 
 def _demo_note(ctx: StepContext) -> str:
@@ -212,10 +236,22 @@ DEMO_KINDS: Dict[str, StepKind] = {
 
 class GoalEngine:
     def __init__(
-        self, state_dir: str | os.PathLike, registry: Optional[Dict[str, StepKind]] = None, poll_interval: float = 0.05
+        self,
+        state_dir: str | os.PathLike,
+        registry: Optional[Dict[str, StepKind]] = None,
+        poll_interval: float = 0.05,
+        providers: Optional[Dict[str, Any]] = None,
     ):
         self.root = Path(state_dir)
-        self.registry = dict(DEMO_KINDS if registry is None else registry)
+        if registry is None:
+            try:
+                from goal_steps import STEP_KINDS, default_providers
+            except ImportError:
+                from conduit_runtime.goal_steps import STEP_KINDS, default_providers  # type: ignore
+            registry = {**DEMO_KINDS, **STEP_KINDS}
+            providers = default_providers() if providers is None else providers
+        self.registry = dict(registry)
+        self.providers = dict(providers or {})
         self.poll_interval = poll_interval
         self._lock = threading.RLock()
         self._wake = threading.Event()
@@ -337,7 +373,8 @@ class GoalEngine:
 
     # -- planning ----------------------------------------------------------------------------
 
-    def create_goal(self, title: Any, steps: Any) -> Dict[str, Any]:
+    def create_goal(self, title: Any, steps: Any, inputs: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+        """``inputs`` maps relative file names to text written into the goal's files/ (profile, CV)."""
         if not isinstance(title, str) or not title.strip() or len(title) > 200:
             raise PlanError("title must be 1-200 characters")
         if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
@@ -351,8 +388,17 @@ class GoalEngine:
             "updated_at": now_iso(),
             "steps": built,
         }
+        written = {}
+        for name, text in (inputs or {}).items():
+            if not isinstance(text, str) or len(text) > MAX_INPUT_CHARS:
+                raise PlanError("inputs must be text of at most 200000 characters")
+            written[safe_relative_path(name)] = text
         with self._lock:
             self._save(goal)
+            for name, text in written.items():
+                target = self._goal_dir(goal["id"]) / "files" / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(text, encoding="utf-8")
             self._event(goal["id"], "created", title=goal["title"], steps=len(built))
             self._goals[goal["id"]] = goal
         self._wake.set()
@@ -375,9 +421,15 @@ class GoalEngine:
         risk = raw["risk"]
         if risk not in RISKS:
             raise PlanError(f"step {number}: risk must be one of {', '.join(RISKS)}")
-        if RISKS.index(risk) < RISKS.index(spec.min_risk):
-            raise PlanError(f"step {number}: {kind} is at least {spec.min_risk}; it cannot declare {risk}")
-        reads, writes = (self._paths(raw[k], k, number) for k in ("reads", "writes"))
+        floor = spec.min_risk
+        if spec.min_risk_for is not None:
+            raw_params = raw.get("params", {})
+            dyn = spec.min_risk_for(raw_params if isinstance(raw_params, dict) else {}, self.providers)
+            floor = max(floor, dyn, key=RISKS.index)
+        if RISKS.index(risk) < RISKS.index(floor):
+            raise PlanError(f"step {number}: {kind} is at least {floor}; it cannot declare {risk}")
+        reads = self._paths(raw["reads"], "reads", number)
+        writes = self._paths(raw["writes"], "writes", number, allow_dir=True)
         params = raw.get("params", {})
         if not isinstance(params, dict) or len(json.dumps(params)) > MAX_PARAMS_BYTES:
             raise PlanError("params must be a small object")
@@ -402,10 +454,10 @@ class GoalEngine:
         return step
 
     @staticmethod
-    def _paths(raw: Any, name: str, number: int) -> List[str]:
+    def _paths(raw: Any, name: str, number: int, allow_dir: bool = False) -> List[str]:
         if not isinstance(raw, list) or len(raw) > MAX_PATHS:
             raise PlanError(f"step {number}: {name} must be a list of up to {MAX_PATHS} paths")
-        return [safe_relative_path(p) for p in raw]
+        return [safe_relative_path(p, allow_dir) for p in raw]
 
     # -- views -------------------------------------------------------------------------------
 
@@ -455,11 +507,24 @@ class GoalEngine:
                             "reads": step["reads"],
                             "writes": step["writes"],
                             "fingerprint": step["fingerprint"],
-                            "question": step["params"].get("question") if step["needs"] == "answer" else None,
+                            "question": self._question(goal, step),
                             "note": step["note"],
                         }
                     )
         return items
+
+    def _question(self, goal: Dict[str, Any], step: Dict[str, Any]) -> Optional[str]:
+        if step["needs"] != "answer":
+            return None
+        spec = self.registry.get(step["kind"])
+        if spec and spec.describe:
+            try:
+                text = spec.describe(self._goal_dir(goal["id"]) / "files", step)
+            except Exception:
+                text = None
+            if text:
+                return text
+        return step["params"].get("question")
 
     # -- owner decisions ---------------------------------------------------------------------
 
@@ -553,7 +618,7 @@ class GoalEngine:
                 return False
         # Run outside the lock so the HTTP side stays responsive.
         try:
-            result = spec.run(StepContext(files_dir, snapshot, attempt))
+            result = spec.run(StepContext(files_dir, snapshot, attempt, self.providers))
             error = None
         except Exception as exc:
             result, error = None, f"{type(exc).__name__}: {exc}"

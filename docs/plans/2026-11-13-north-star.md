@@ -105,6 +105,7 @@ Missing:
   already has).
 - **Done when:** a listings spreadsheet of at least 20 real, open roles exists, and a re-run a day
   later removes closed ones.
+- 2026-11-17: step kinds `research.listings`, `research.recheck`, `artefact.spreadsheet` (real .xlsx via stdlib, or .csv) added behind a `ListingProvider` interface; only a fake adapter with 28 fixture rows ships. `research.recheck` is always R3; `research.listings` is R3 when the adapter reports `network`. Verified offline (13 tests in `test_goal_steps.py`; xlsx reopened with zipfile and parsed as XML, but never opened in Excel or Numbers). NOT done: no real provider, so no real listings; the "at least 20 real, open roles" and "re-run removes closed ones" criteria are not met (recheck marks rows closed/dead and keeps them). What the owner must check first: `docs/provider-notes.md`.
 
 ### 6. Job search, end to end (scenario 1)
 - CV variants per listing, each with a short note on what changed and why, never inventing
@@ -112,6 +113,7 @@ Missing:
 - "One click" means one approval per application. Conduit fills the form and stops at the final
   submit; the owner presses it or approves it. No application is ever sent unapproved.
 - **Done when:** the owner completes three real applications this way.
+- 2026-11-17: only the provider-free part: `cv.variants` (deterministic; reorders and emphasises existing CV lines, reports keywords present/missing, diff-style proposal and a note, and an unsupported-claims check that refuses any line not in the base CV). Applying is not built. LLM-written variants come later behind the provider adapter.
 
 ### 7. Interview prep (scenario 2)
 - Prep pack generator: briefs, question bank mapped to the owner's stories, flashcards, quiz,

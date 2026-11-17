@@ -5,6 +5,7 @@ Format follows Keep a Changelog. Versions come from `VERSION`.
 ## [Unreleased]
 
 ### Added (north star, 2026-11-16)
+- Goal step kinds `research.listings`, `research.recheck` (always approval tier), `artefact.spreadsheet` (.xlsx/.csv), `cv.variants` (deterministic, refuses lines not in the base CV), plus a `ListingProvider` interface with a fake adapter only. See `docs/provider-notes.md`.
 - Browser tab sensor (Brave, Safari), off by default: per-browser consent as an R3 approval, R1 audit rows with counts only, excluded sites, private windows skipped where the browser reports them, page text a separate opt-in. See `docs/browser-tab-reading.md`.
 - Risk gate parity test: sidecar and Swift `ActionPolicy` are checked against `docs/contracts/risk-gate.json`.
 - Owner profile: a short questionnaire in Settings stores target roles, locations, salary floor, constraints, base CV text and writing samples as plain private files under `Application Support/Conduit/Profile/`; unreadable files are set aside, never overwritten.

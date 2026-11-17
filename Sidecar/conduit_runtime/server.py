@@ -67,8 +67,10 @@ except ImportError:
 
 # Goal engine (durable background goals). Created in main() when --state-dir is given.
 try:
+    import goal_steps as goal_steps_mod
     import goals as goals_mod
 except ImportError:
+    from conduit_runtime import goal_steps as goal_steps_mod  # type: ignore
     from conduit_runtime import goals as goals_mod  # type: ignore
 
 GOAL_ENGINE: Optional[goals_mod.GoalEngine] = None
@@ -372,6 +374,13 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json(503, {"error": "goals_unavailable"})
             return
         try:
+            if path == "/v1/goals" and req.get("template") == "find_roles":
+                profile = req.get("profile")
+                if not isinstance(profile, dict):
+                    raise goals_mod.PlanError("profile must be an object")
+                plan = goal_steps_mod.plan_find_roles(profile)
+                self._send_json(200, GOAL_ENGINE.create_goal(plan["title"], plan["steps"], plan["inputs"]))
+                return
             if path == "/v1/goals":
                 self._send_json(200, GOAL_ENGINE.create_goal(req.get("title"), req.get("steps")))
                 return

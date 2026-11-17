@@ -89,6 +89,19 @@ class GoalRoutes(unittest.TestCase):
         self.wait_state(gid, "done")
         self.assertEqual(self.call("GET", "/v1/goals/inbox")[1]["items"], [])
 
+    def test_find_roles_template_runs_on_the_fake_provider(self):
+        profile = {
+            "target_roles": ["Product Manager"],
+            "locations": ["London", "Berlin", "Manchester", "Remote"],
+            "base_cv": "Jane\n\nSKILLS\nSQL, agile\n",
+        }
+        code, goal = self.call("POST", "/v1/goals", {"template": "find_roles", "profile": profile})
+        self.assertEqual(code, 200)
+        self.wait_state(goal["id"], "needs_owner")
+        item = self.call("GET", "/v1/goals/inbox")[1]["items"][0]
+        self.assertTrue(item["question"].startswith("Review 20 listings and 20 CV variants"))
+        self.assertEqual(self.call("POST", "/v1/goals", {"template": "find_roles", "profile": "x"})[0], 400)
+
 
 if __name__ == "__main__":
     unittest.main()
