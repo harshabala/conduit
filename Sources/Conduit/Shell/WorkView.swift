@@ -41,6 +41,21 @@ struct WorkView: View {
                 }
 
                 ConduitCard {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Goals").font(.system(size: 13)).foregroundStyle(ConduitTheme.ink)
+                        Text("Runs in the background and asks you when it needs you. Demo data only until a real provider is connected.")
+                            .font(.system(size: 11)).foregroundStyle(ConduitTheme.mute)
+                            .fixedSize(horizontal: false, vertical: true)
+                        ConduitSecondaryButton(title: "Find PM roles (demo data)") {
+                            appModel.startFindRolesGoal()
+                        }
+                        if let n = appModel.goalNotice {
+                            Text(n).font(.system(size: 11)).foregroundStyle(ConduitTheme.fgSecondary)
+                        }
+                    }
+                }
+
+                ConduitCard {
                     DisclosureGroup("Focus context", isExpanded: $panel.showContext) {
                         contextContent
                             .padding(.top, 8)

@@ -110,3 +110,18 @@ actor SentBox {
     var items: [(String, String, [String: Any])] = []
     func add(_ x: (String, String, [String: Any])) { items.append(x) }
 }
+
+@Suite struct GoalTemplateTests {
+    @Test func findRolesBodyCarriesTheProfile() throws {
+        var b = ProfileBundle(baseCVText: "CV text")
+        b.profile.targetRoles = ["Product Manager"]
+        b.profile.locations = ["London"]
+        b.profile.salaryFloor = 90_000
+        let body = GoalTemplates.findRolesBody(profile: b)
+        #expect(body["template"] as? String == "find_roles")
+        let p = try #require(body["profile"] as? [String: Any])
+        #expect(p["target_roles"] as? [String] == ["Product Manager"])
+        #expect(p["base_cv"] as? String == "CV text" && p["salary_floor"] as? Int == 90_000)
+        #expect(JSONSerialization.isValidJSONObject(body))
+    }
+}

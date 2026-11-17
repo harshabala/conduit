@@ -43,3 +43,19 @@ public enum GoalApprovalKey {
         return (parts[1], parts[2], parts[3])
     }
 }
+
+public enum GoalTemplates {
+    /// Body for `POST /v1/goals` that plans "Find PM roles". The sidecar plans the steps (questions for
+    /// anything the profile lacks, research, spreadsheet, CV variants, review); results come from whichever
+    /// provider adapter the sidecar has, which today is the fake demo adapter only.
+    public static func findRolesBody(profile bundle: ProfileBundle) -> [String: Any] {
+        var profile: [String: Any] = [
+            "target_roles": bundle.profile.targetRoles,
+            "locations": bundle.profile.locations,
+            "constraints": bundle.profile.constraints,
+            "base_cv": bundle.baseCVText
+        ]
+        if let floor = bundle.profile.salaryFloor { profile["salary_floor"] = floor }
+        return ["template": "find_roles", "profile": profile]
+    }
+}

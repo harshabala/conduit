@@ -233,6 +233,10 @@ actor SidecarHTTPClient {
         return try decoder.decode(GoalInboxResponse.self, from: data).items
     }
 
+    func createGoal(body: [String: Any]) async throws {
+        _ = try await post(path: "/v1/goals", body: body)
+    }
+
     /// `body` carries `decision` plus `approval_ref`/`fingerprint` (approve) or `answer`.
     func resolveGoalStep(goalID: String, stepID: String, body: [String: Any]) async throws {
         _ = try await post(path: "/v1/goals/\(goalID)/steps/\(stepID)/resolve", body: body)

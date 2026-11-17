@@ -114,6 +114,7 @@ Missing:
   submit; the owner presses it or approves it. No application is ever sent unapproved.
 - **Done when:** the owner completes three real applications this way.
 - 2026-11-17: only the provider-free part: `cv.variants` (deterministic; reorders and emphasises existing CV lines, reports keywords present/missing, diff-style proposal and a note, and an unsupported-claims check that refuses any line not in the base CV). Applying is not built. LLM-written variants come later behind the provider adapter.
+- 2026-11-17: "Find PM roles (demo data)" button on the Work tab creates the goal from template `find_roles` (questions for what the profile lacks, then research, spreadsheet, CV variants, inbox item "Review 20 listings and 20 CV variants"). Verified end to end in tests on the fake provider, over the real HTTP routes and the engine (files: `listings.json`, `listings.xlsx`, `cv/*`). The button and the card were not looked at on screen. Coordinator decision: goals resume on the next launch; no background service outlives the app.
 
 ### 7. Interview prep (scenario 2)
 - Prep pack generator: briefs, question bank mapped to the owner's stories, flashcards, quiz,

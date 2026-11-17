@@ -195,6 +195,25 @@ final class AppModel: ObservableObject {
     @Published var goalAnswerDrafts: [String: String] = [:]
     /// Set by RuntimeManager; delivers an owner decision to the sidecar.
     var goalResolver: (@Sendable (String, String, [String: Any]) async -> Bool)?
+    /// Set by RuntimeManager; creates a goal from a request body.
+    var goalCreator: (@Sendable ([String: Any]) async -> Bool)?
+    @Published var goalNotice: String?
+
+    /// "Find PM roles": the sidecar plans and runs it in the background. Results are demo data until a real
+    /// provider adapter exists.
+    func startFindRolesGoal() {
+        guard let creator = goalCreator else { goalNotice = "Runtime is not ready yet."; return }
+        let body = GoalTemplates.findRolesBody(profile: profile)
+        goalNotice = "Starting…"
+        Task { [weak self] in
+            let ok = await creator(body)
+            await MainActor.run {
+                self?.goalNotice = ok
+                    ? "Started. Questions and the final review appear under Actions."
+                    : "Could not start the goal."
+            }
+        }
+    }
 
     /// Identities shown during first-run onboarding (no Hermes shortcut).
     static let onboardingIdentities: [IdentityID] = [.workFast, .deepWork]

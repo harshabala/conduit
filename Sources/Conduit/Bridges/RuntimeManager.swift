@@ -336,6 +336,12 @@ final class RuntimeManager: ObservableObject {
                 return false
             }
         }
+        appModel?.goalCreator = { body in
+            do { try await client.createGoal(body: body); return true } catch {
+                ConduitLog.error("Goal create failed: \(error.localizedDescription)")
+                return false
+            }
+        }
         goalTask = Task { [weak self] in
             while !Task.isCancelled {
                 if let self, let appModel = self.appModel, let items = try? await client.goalInbox() {
