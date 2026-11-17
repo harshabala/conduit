@@ -11,6 +11,9 @@ struct SettingsView: View {
                 sectionHeader("Your profile", subtitle: "CV, target roles and limits for goals.")
                 ProfileView(appModel: appModel)
 
+                sectionHeader("Browser tabs", subtitle: "Off by default. You approve each browser.")
+                BrowserTabsView(appModel: appModel)
+
                 sectionHeader("Identity", subtitle: "Used for the next message.")
                 identitySection
 

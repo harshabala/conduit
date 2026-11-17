@@ -92,6 +92,7 @@ Missing:
   and a per-site exclusion list. Start with the mechanism that needs the least permission; check
   what each browser actually allows before designing.
 - **Done when:** scenario 3 passes.
+- 2026-11-17 (coordinator decisions: goals resume on the next launch, no background service outliving the app; risk-gate parity test added against `docs/contracts/risk-gate.json`): sensor built behind a `BrowserTabSource` protocol with consent, exclusions and private-window rules; findings in `docs/browser-tab-reading.md`. Verified with a fake source (13 core tests + 5 app tests). The real AppleScript source was never run; scenario 3 is NOT claimed (no chat grounding from tabs yet, no recorded run).
 
 ### 5. Research and artefacts
 - A research step that uses the owner's chosen provider to find and verify items, and writes a

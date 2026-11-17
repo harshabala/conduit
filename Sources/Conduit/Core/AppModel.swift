@@ -185,6 +185,11 @@ final class AppModel: ObservableObject {
     @Published var profile: ProfileBundle = ProfileBundle()
     @Published var profileNotice: String? = nil
 
+    // Browser tab reading (off by default; see BrowserSensor)
+    @Published var tabSettings = TabReadSettings()
+    @Published var lastTabSnapshot: TabSnapshot?
+    @Published var tabNotice: String?
+
     // Goal inbox (steps the sidecar is holding for the owner)
     @Published var goalInbox: [InboxItemDTO] = []
     @Published var goalAnswerDrafts: [String: String] = [:]
@@ -239,6 +244,7 @@ final class AppModel: ObservableObject {
         activeObjectiveID = graph.activeID
         actionLog = actions.load()
         loadProfile()
+        tabSettings = TabReadSettingsStore(root: AppSupportJSON.rootURL).load()
 
         // Ensure chat session is linked if objective active
         if let objID = activeObjectiveID {

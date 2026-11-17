@@ -14,6 +14,10 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
     case computerUseConsent
     /// Approval of one background goal step; never executed by ActionExecutor (the sidecar runs it).
     case goalStep
+    /// R3: owner consents to Conduit reading one browser's tabs. Never executed by ActionExecutor.
+    case browserConsent
+    /// R1 audit row for one tab read (counts only, never content). Written by the tab sensor.
+    case readBrowserTabs
 
     var id: String { rawValue }
 
@@ -28,6 +32,8 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .copyToClipboard: return "Copy to clipboard"
         case .computerUseConsent: return "Computer use consent"
         case .goalStep: return "Goal step approval"
+        case .browserConsent: return "Browser tab access consent"
+        case .readBrowserTabs: return "Read browser tabs"
         }
     }
 
@@ -41,6 +47,8 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .insertTextFrontApp: return .r2Reversible
         case .prepareMailto: return .r3External // external compose surface
         case .computerUseConsent: return .r3External
+        case .browserConsent: return .r3External // grants standing read access to browsing data
+        case .readBrowserTabs: return .r1Prepare // observe only, after consent; audited
         case .goalStep: return .r3External // real tier comes from the step's declaration
         }
     }
@@ -56,6 +64,8 @@ enum ActionKind: String, Codable, CaseIterable, Identifiable {
         case .copyToClipboard: return "doc.on.clipboard"
         case .computerUseConsent: return "desktopcomputer"
         case .goalStep: return "checklist"
+        case .browserConsent: return "lock.open"
+        case .readBrowserTabs: return "safari"
         }
     }
 }

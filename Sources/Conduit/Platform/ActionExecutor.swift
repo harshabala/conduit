@@ -49,6 +49,10 @@ enum ActionExecutor {
             throw ActionExecutorError.blocked(
                 "Computer-use consent is not executable via ActionExecutor"
             )
+        case .browserConsent, .readBrowserTabs:
+            throw ActionExecutorError.blocked(
+                "Browser tab access is handled by the tab sensor, never via ActionExecutor"
+            )
         case .goalStep:
             throw ActionExecutorError.blocked(
                 "Goal steps run in the runtime after approval, never via ActionExecutor"

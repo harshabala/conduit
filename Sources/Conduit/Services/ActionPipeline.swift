@@ -175,6 +175,39 @@ final class ActionPipeline {
         return action
     }
 
+    /// Consent request for one browser; approving it (in the normal approval flow) is the only way consent is granted.
+    @discardableResult
+    func proposeBrowserConsent(on model: AppModel, browser: BrowserKind) -> ConduitAction? {
+        let key = "browser|\(browser.rawValue)"
+        if model.actionLog.contains(where: { $0.targetFingerprint == key && $0.status == .awaitingApproval }) { return nil }
+        let action = ConduitAction.propose(
+            kind: .browserConsent,
+            title: "Allow reading \(browser.displayName) tabs",
+            detail: "Conduit may read tab titles and web addresses of \(browser.displayName) when you ask. "
+                + "Private windows and excluded sites are skipped. Page text stays off unless you turn it on.",
+            payload: .text(browser.displayName),
+            risk: .r3External,
+            objectiveID: nil, planStepID: nil, sessionID: model.sessionID, fingerprint: key
+        )
+        model.actionLog.insert(action, at: 0)
+        persist(on: model)
+        model.selectedTab = .actions
+        return action
+    }
+
+    /// Audit row for one read: counts only, never titles, URLs or page text.
+    func recordTabRead(on model: AppModel, summary: String, risk: RiskClass = .r1Prepare) {
+        var a = ConduitAction.propose(
+            kind: .readBrowserTabs, title: "Read browser tabs", detail: summary, payload: .text(""),
+            risk: risk, objectiveID: nil, planStepID: nil, sessionID: model.sessionID, fingerprint: "tabs-read"
+        )
+        a.status = .succeeded
+        a.completedAt = Date()
+        a.evidence = summary
+        model.actionLog.insert(a, at: 0)
+        persist(on: model)
+    }
+
     private func decideGoalStep(on model: AppModel, index idx: Int, approve: Bool) {
         let action = model.actionLog[idx]
         model.actionLog[idx].decidedAt = Date()
@@ -259,6 +292,19 @@ final class ActionPipeline {
             return
         }
 
+        if model.actionLog[idx].kind == .browserConsent {
+            guard model.actionLog[idx].status == .awaitingApproval else { return }
+            model.actionLog[idx].status = .succeeded
+            model.actionLog[idx].decidedAt = Date()
+            model.actionLog[idx].completedAt = Date()
+            model.actionLog[idx].evidence = "Owner allowed Conduit to read tabs of this browser"
+            if let raw = model.actionLog[idx].targetFingerprint.split(separator: "|").last,
+               let browser = BrowserKind(rawValue: String(raw)) {
+                model.grantTabConsent(browser)
+            }
+            persist(on: model)
+            return
+        }
         if model.actionLog[idx].kind == .goalStep {
             guard model.actionLog[idx].status == .awaitingApproval else { return }
             decideGoalStep(on: model, index: idx, approve: true)
@@ -368,6 +414,8 @@ final class ActionPipeline {
             return "Select and copy the text manually"
         case .computerUseConsent:
             return "Approve computer use under Actions, then send or run again"
+        case .browserConsent, .readBrowserTabs:
+            return "Open the browser and look at the tabs yourself"
         case .goalStep:
             return "Open the goal folder and do the step yourself"
         }
