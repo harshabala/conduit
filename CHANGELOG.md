@@ -4,6 +4,9 @@ Format follows Keep a Changelog. Versions come from `VERSION`.
 
 ## [Unreleased]
 
+### Added (north star, 2026-11-18)
+- A question about open tabs is answered from the last consented snapshot only, with each line citing that tab's URL. A reply that cites a tab that was not read is replaced by a refusal. No model and no browser are called for that question.
+
 ### Added (north star, 2026-11-16)
 - Work tab button "Find PM roles (demo data)": plans and runs a goal in the background (questions, listings, spreadsheet, CV variants, review inbox item) on the fake provider.
 - Goal step kinds `research.listings`, `research.recheck` (always approval tier), `artefact.spreadsheet` (.xlsx/.csv), `cv.variants` (deterministic, refuses lines not in the base CV), plus a `ListingProvider` interface with a fake adapter only. See `docs/provider-notes.md`.

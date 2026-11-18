@@ -116,6 +116,16 @@ final class RuntimeManager: ObservableObject {
         let text = appModel.draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
+        // Tab questions are answered from the last consented snapshot only. No model, no browser.
+        if let grounded = TabGrounding.answer(question: text, snapshot: appModel.lastTabSnapshot) {
+            let shown = TabGrounding.review(answer: grounded, snapshot: appModel.lastTabSnapshot)
+            appModel.appendUserMessage(text)
+            appModel.draft = ""
+            let id = appModel.beginAssistantMessage()
+            appModel.setAssistantContent(id: id, text: shown)
+            return
+        }
+
         let usingHermes = appModel.effectiveIdentity == .hermes
         if !appModel.canChat {
             // Config gap is UX, not runtime failure — keep StatusDot out of Error (Chat empty state also nudges Settings).

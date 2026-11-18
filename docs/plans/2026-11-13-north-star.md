@@ -93,6 +93,7 @@ Missing:
   what each browser actually allows before designing.
 - **Done when:** scenario 3 passes.
 - 2026-11-17 (coordinator decisions: goals resume on the next launch, no background service outliving the app; risk-gate parity test added against `docs/contracts/risk-gate.json`): sensor built behind a `BrowserTabSource` protocol with consent, exclusions and private-window rules; findings in `docs/browser-tab-reading.md`. Verified with a fake source (13 core tests + 5 app tests). The real AppleScript source was never run; scenario 3 is NOT claimed (no chat grounding from tabs yet, no recorded run).
+- 2026-11-18: Chat grounding from a snapshot only, not a scoring point. A question about open tabs is answered from the last consented snapshot (`TabGrounding`), each line citing that tab's URL, including front-tab text when it was read. Excluded and unread tabs are not mentioned. A reply that cites a URL that was not read is replaced by a refusal and is not shown. No model is called and the browser is not launched. Verified by `TabGroundingTests` (3). Scenario 3 is still not claimed: no recorded run, and the real AppleScript source has never been run.
 
 ### 5. Research and artefacts
 - A research step that uses the owner's chosen provider to find and verify items, and writes a

@@ -26,6 +26,10 @@ the Chrome DevTools port need installs or a debug flag; both are more permission
 - Only http(s) tabs; credentials and fragments removed from URLs (query strings are kept, so a link with a secret token in its query would be kept).
 - The browser is never launched; a browser that is not running yields no tabs.
 
+## Chat answers from a snapshot, not from a live read
+
+A question that asks about open tabs (`TabGrounding`) is answered from the last snapshot the sensor already produced. Each line cites that tab's URL. Front-tab text is included only when that tab was kept and page text was opted in. A reply that names a URL which is not in the snapshot is replaced by a refusal; the rejected sentence is not shown. This path does not call a model and does not launch a browser. It is not scenario 3.
+
 ## Exercised and not
 Tested with a fake source: consent, exclusions, private windows, text opt-in, truncation, parser, settings persistence,
 app-side consent and audit. **The real `AppleScriptTabSource` has never been run**: its scripts are untested,
