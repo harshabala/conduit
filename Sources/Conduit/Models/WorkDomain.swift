@@ -115,7 +115,7 @@ enum RiskClass: String, Codable, CaseIterable {
 
     /// Shared policy banner copy for Actions (and anywhere else that explains allowlisting).
     static var policyBannerText: String {
-        "Conduit only runs allowlisted actions. Anything that changes another app or leaves this Mac asks for approval first. Email is draft-only - you send."
+        "Conduit only runs allowlisted actions. Anything that changes another app or leaves this Mac asks for approval first. Email is draft-only - you send. High-risk actions, shell commands, and password fields are blocked."
     }
 }
 

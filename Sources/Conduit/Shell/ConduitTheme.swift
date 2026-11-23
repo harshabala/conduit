@@ -328,21 +328,27 @@ struct SendIconButton: View {
                     )
                 Image(systemName: isStreaming ? "stop.fill" : "arrow.up")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isStreaming ? ConduitTheme.ink : ConduitTheme.onPrimary)
+                    .foregroundStyle(glyphColor)
             }
             .frame(width: ConduitTheme.minHitTarget, height: ConduitTheme.minHitTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.45)
         .allowsHitTesting(isEnabled)
         .help(isStreaming ? "Stop generating" : "Send")
         .accessibilityLabel(isStreaming ? "Stop generating" : "Send message")
     }
 
+    /// Enabled send is a white fill with a dark glyph. Disabled stays an outline
+    /// on the canvas with a light glyph, never a dark glyph on a dark fill.
+    private var glyphColor: Color {
+        if isStreaming || !isEnabled { return ConduitTheme.ink }
+        return ConduitTheme.onPrimary
+    }
+
     private var fillColor: Color {
         if isStreaming { return ConduitTheme.danger }
-        return isEnabled ? ConduitTheme.primary : ConduitTheme.canvasMid
+        return isEnabled ? ConduitTheme.primary : ConduitTheme.canvas
     }
 }
 

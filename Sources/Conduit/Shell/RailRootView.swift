@@ -148,7 +148,6 @@ struct RailRootView: View {
         if let title = appModel.activeObjective?.title, !title.isEmpty {
             parts.append(title)
         }
-        parts.append(appModel.selectedIdentity.displayName)
         if workMode.isActive {
             parts.append("Work mode active")
         }
@@ -200,6 +199,8 @@ struct RailRootView: View {
                     }
                 }
             }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(headerAccessibilityLabel)
 
             Spacer(minLength: 8)
 
@@ -211,23 +212,39 @@ struct RailRootView: View {
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .overlay(Capsule().strokeBorder(ConduitTheme.outline, lineWidth: 1))
+                    .accessibilityLabel("Work mode active")
             }
 
-            Text(appModel.selectedIdentity.displayName.uppercased())
-                .font(ConduitTheme.monoCaption(9))
-                .tracking(ConduitTheme.monoTracking)
-                .foregroundStyle(ConduitTheme.onPrimary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(ConduitTheme.primary)
-                .clipShape(Capsule())
+            identityControl
         }
         .padding(.horizontal, ConduitTheme.space3)
         .padding(.vertical, ConduitTheme.space3)
         .background(ConduitTheme.canvas)
         .overlay(Rectangle().frame(height: 1).foregroundStyle(ConduitTheme.hairline), alignment: .bottom)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(headerAccessibilityLabel)
+    }
+
+    /// Outline control, not a filled pill. Opens Settings, where identity is switched.
+    private var identityControl: some View {
+        Button {
+            appModel.selectedTab = .settings
+        } label: {
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(appModel.selectedIdentity.displayName.uppercased())
+                    .font(ConduitTheme.monoCaption(9))
+                    .tracking(ConduitTheme.monoTracking)
+                    .foregroundStyle(ConduitTheme.ink)
+                Text("Switch in Settings")
+                    .font(.system(size: 10, weight: .regular))
+                    .foregroundStyle(ConduitTheme.body)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(minHeight: ConduitTheme.minHitTarget)
+            .overlay(Capsule().strokeBorder(ConduitTheme.outline, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Identity, \(appModel.selectedIdentity.displayName). Switch in Settings")
     }
 
     private var tabBar: some View {

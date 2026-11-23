@@ -5,7 +5,6 @@ import SwiftUI
 final class WorkPanelModel: ObservableObject {
     @Published var showContext = false
     @Published var showWorkMode = false
-    @Published var showCreate = false
     @Published var showRecent = false
 }
 
@@ -29,14 +28,15 @@ struct WorkView: View {
                     }
                 } else {
                     emptyObjectives
+                    // The product starts here. Keep the form open. A collapsed
+                    // disclosure left "Find PM roles" as the only visible action.
                     ConduitCard {
-                        DisclosureGroup("New objective", isExpanded: $panel.showCreate) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("New objective")
+                                .font(.system(size: 13, weight: .regular))
+                                .foregroundStyle(ConduitTheme.ink)
                             createContent
-                                .padding(.top, 8)
                         }
-                        .font(.system(size: 13, weight: .regular))
-                        .foregroundStyle(ConduitTheme.ink)
-                        .tint(ConduitTheme.ink)
                     }
                 }
 

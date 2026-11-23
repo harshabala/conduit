@@ -204,7 +204,10 @@ struct SuperView: View {
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-                HermesEngineControls(appModel: appModel)
+                Text("Switch agent and computer use in Settings.")
+                    .font(.system(size: 11, weight: .regular))
+                    .foregroundStyle(ConduitTheme.fgSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 if !panel.cuaOK {
                     ConduitSecondaryButton(title: panel.busy ? "Installing…" : "Install computer-use driver") {

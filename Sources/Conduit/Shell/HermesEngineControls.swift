@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Shared Hermes engine toggles for Settings and Super.
+/// Agent toggles. Settings is the only home — do not also place these in Advanced.
 /// Always routes through AppModel auto-persist setters — do not bind `$useHermesEngine` directly.
 struct HermesEngineControls: View {
     @ObservedObject var appModel: AppModel

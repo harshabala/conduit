@@ -110,7 +110,7 @@ struct OnboardingView: View {
                     .font(.system(size: 20, weight: .regular))
                     .tracking(-0.3)
                     .foregroundStyle(ConduitTheme.ink)
-                Text("Add at least one key. You can change or add the other later in Settings.")
+                Text("A key is optional. Add one now, or skip and add it later in Settings.")
                     .font(.system(size: 13, weight: .regular))
                     .foregroundStyle(ConduitTheme.fgSecondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -148,13 +148,6 @@ struct OnboardingView: View {
                         ConduitField(title: "Model", text: $appModel.geminiModel)
                     }
                 }
-            }
-
-            if !appModel.identityConfigured(appModel.selectedIdentity) {
-                Text("Optional for now — you can skip and add a Grok/xAI or other key later in Settings.")
-                    .font(.system(size: 11))
-                    .foregroundStyle(ConduitTheme.fgTertiary)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }

@@ -97,15 +97,10 @@ struct ActionsView: View {
 
     private var safetyRulesBody: some View {
         ConduitCard {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Allowlisted actions only. R2/R3 need approval.")
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(ConduitTheme.fgSecondary)
-                Text("Mail is draft-only (you send). No R4, no shell, no password fields.")
-                    .font(.system(size: 11, weight: .regular))
-                    .foregroundStyle(ConduitTheme.fgSecondary)
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            Text(RiskClass.policyBannerText)
+                .font(.system(size: 11, weight: .regular))
+                .foregroundStyle(ConduitTheme.fgSecondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -166,7 +161,7 @@ struct ActionsView: View {
                 ConduitField(title: "Email to", text: $appModel.actionDraftEmail)
                 ConduitField(title: "Subject", text: $appModel.actionDraftSubject)
                 ConduitField(title: "Body", text: $appModel.actionDraftText)
-                smallAction("Prepare mail draft (R3)") {
+                smallAction("Prepare mail draft (needs approval)") {
                     appModel.proposeMailto(
                         to: appModel.actionDraftEmail,
                         subject: appModel.actionDraftSubject,
