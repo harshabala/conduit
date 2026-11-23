@@ -94,6 +94,7 @@ struct RailRootView: View {
             .overlay(Capsule().strokeBorder(ConduitTheme.outline, lineWidth: 1))
             .buttonStyle(.plain)
             .frame(minHeight: ConduitTheme.minHitTarget)
+            .keyboardShortcut(.cancelAction)
             .accessibilityLabel("Reject \(action.title)")
 
             Button("Approve") {
@@ -107,6 +108,7 @@ struct RailRootView: View {
             .clipShape(Capsule())
             .buttonStyle(.plain)
             .frame(minHeight: ConduitTheme.minHitTarget)
+            .keyboardShortcut(.defaultAction)
             .accessibilityLabel("Approve \(action.title)")
         }
         .padding(.horizontal, ConduitTheme.space3)

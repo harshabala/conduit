@@ -169,10 +169,12 @@ struct ConduitPrimaryButton: View {
     var systemImage: String? = nil
     var isLoading: Bool = false
     var isEnabled: Bool = true
+    var shortcut: KeyEquivalent? = nil
+    var shortcutModifiers: EventModifiers = .command
     let action: () -> Void
 
     var body: some View {
-        Button(action: {
+        let btn = Button(action: {
             guard isEnabled, !isLoading else { return }
             action()
         }) {
@@ -203,6 +205,12 @@ struct ConduitPrimaryButton: View {
         .disabled(!isEnabled || isLoading)
         .accessibilityLabel(isLoading ? "\(title), loading" : title)
         .accessibilityAddTraits(.isButton)
+
+        if let shortcut {
+            btn.keyboardShortcut(shortcut, modifiers: shortcutModifiers)
+        } else {
+            btn
+        }
     }
 }
 
