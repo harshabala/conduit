@@ -86,7 +86,6 @@ final class RailPanelController {
         panel.backgroundColor = ConduitTheme.canvasNSColor
         panel.isOpaque = true
         panel.hasShadow = true
-        panel.appearance = NSAppearance(named: .darkAqua)
         panel.minSize = NSSize(width: 360, height: 520)
         panel.contentViewController = hosting
         panel.onMinimizeRequest = { [weak self] in
@@ -99,7 +98,8 @@ final class RailPanelController {
         panel.standardWindowButton(.zoomButton)?.isHidden = false
         panel.standardWindowButton(.miniaturizeButton)?.isEnabled = true
 
-        if let screen = NSScreen.main {
+        panel.setFrameAutosaveName("ConduitRailPanel")
+        if !panel.setFrameUsingName("ConduitRailPanel"), let screen = NSScreen.main {
             let frame = screen.visibleFrame
             let width: CGFloat = 400
             let height: CGFloat = min(720, frame.height - 48)
