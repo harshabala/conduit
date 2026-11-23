@@ -137,7 +137,7 @@ struct SettingsView: View {
                             }
                             Spacer()
                             Text(ready ? "Ready" : "No key")
-                                .font(.system(size: 10, weight: .medium))
+                                .font(.system(size: 11, weight: .medium))
                                 .foregroundStyle(ready ? ConduitTheme.success : ConduitTheme.mute)
                         }
                     }

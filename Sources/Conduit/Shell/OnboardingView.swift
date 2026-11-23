@@ -233,7 +233,7 @@ struct OnboardingView: View {
                         Text(id.displayName)
                             .font(.system(size: 12, weight: appModel.selectedIdentity == id ? .medium : .regular))
                         Text(id.providerLabel)
-                            .font(.system(size: 10, weight: .regular))
+                            .font(.system(size: 11, weight: .regular))
                             .foregroundStyle(
                                 appModel.selectedIdentity == id
                                     ? ConduitTheme.onPrimary.opacity(0.7)

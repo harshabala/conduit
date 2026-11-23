@@ -183,11 +183,11 @@ struct ActionsView: View {
                         .foregroundStyle(ConduitTheme.ink)
                     Spacer()
                     Text(action.status.rawValue)
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(statusColor(action.status))
                 }
                 Text("\(action.risk.displayName) · \(action.kind.displayName)")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(ConduitTheme.fgTertiary)
                 if !action.evidence.isEmpty {
                     Text(action.evidence)
@@ -227,7 +227,7 @@ struct ActionsView: View {
                     .font(.system(size: 12, weight: .regular))
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(ConduitTheme.mute)
             }
             .foregroundStyle(ConduitTheme.ink)

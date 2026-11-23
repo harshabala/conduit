@@ -103,7 +103,7 @@ struct WorkView: View {
                 Spacer()
                 if appModel.sensingPaused {
                     Text("Paused")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(ConduitTheme.warning)
                 }
             }
@@ -209,7 +209,7 @@ struct WorkView: View {
                 workModeHintDismissed = true
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ConduitTheme.mute)
                     .frame(width: ConduitTheme.minHitTarget, height: ConduitTheme.minHitTarget)
                     .contentShape(Rectangle())
@@ -232,7 +232,7 @@ struct WorkView: View {
                 Spacer()
                 if workMode.isActive {
                     Text("Active")
-                        .font(.system(size: 10, weight: .medium))
+                        .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(ConduitTheme.success)
                 }
             }
@@ -361,7 +361,7 @@ struct WorkView: View {
                         .foregroundStyle(ConduitTheme.ink)
                 }
                 Text("Plan rev \(obj.plan.revision) · \(obj.plan.completedCount)/\(obj.plan.steps.count) done")
-                    .font(.system(size: 10, design: .monospaced))
+                    .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(ConduitTheme.fgTertiary)
             }
         }
@@ -420,7 +420,7 @@ struct WorkView: View {
                     .strikethrough(step.status == .done || step.status == .skipped)
                     .foregroundStyle(stepTextColor(step.status))
                 Text("\(step.owner.rawValue) · \(step.riskClass.displayName)")
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(ConduitTheme.fgTertiary)
             }
             Spacer(minLength: 0)
@@ -492,7 +492,7 @@ struct WorkView: View {
                                 .foregroundStyle(ConduitTheme.ink)
                                 .lineLimit(1)
                             Text(obj.status.displayName)
-                                .font(.system(size: 10))
+                                .font(.system(size: 11))
                                 .foregroundStyle(ConduitTheme.fgTertiary)
                         }
                         Spacer()

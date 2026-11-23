@@ -131,7 +131,7 @@ struct RailRootView: View {
                 appModel.actionFeedback = nil
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .medium))
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(ConduitTheme.mute)
             }
             .buttonStyle(.plain)
@@ -234,7 +234,7 @@ struct RailRootView: View {
                     .tracking(ConduitTheme.monoTracking)
                     .foregroundStyle(ConduitTheme.ink)
                 Text("Switch in Settings")
-                    .font(.system(size: 10, weight: .regular))
+                    .font(.system(size: 11, weight: .regular))
                     .foregroundStyle(ConduitTheme.body)
             }
             .padding(.horizontal, 10)

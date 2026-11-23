@@ -45,7 +45,7 @@ struct ProfileView: View {
                         save()
                     }
                     Text("Saved as plain files in Application Support/Conduit/Profile. Stays on this Mac.")
-                        .font(.system(size: 10))
+                        .font(.system(size: 11))
                         .foregroundStyle(ConduitTheme.mute)
                 }
             }
@@ -83,7 +83,7 @@ struct ProfileView: View {
                     .accessibilityLabel(question.prompt)
                     .accessibilityHint(question.hint)
                 Text(question.hint)
-                    .font(.system(size: 10))
+                    .font(.system(size: 11))
                     .foregroundStyle(ConduitTheme.mute)
             }
         } else {

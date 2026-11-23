@@ -175,7 +175,7 @@ struct SuperView: View {
                 .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(ConduitTheme.ink)
             Text(sub)
-                .font(.system(size: 10, weight: .regular))
+                .font(.system(size: 11, weight: .regular))
                 .foregroundStyle(ok ? ConduitTheme.success : ConduitTheme.mute)
         }
         .frame(maxWidth: .infinity)
@@ -291,7 +291,7 @@ struct SuperView: View {
                                     .lineLimit(1)
                                 Spacer()
                                 Text("\(card.start ?? "")-\(card.end ?? "")")
-                                    .font(.system(size: 10, design: .monospaced))
+                                    .font(.system(size: 11, design: .monospaced))
                                     .foregroundStyle(ConduitTheme.fgTertiary)
                             }
                             if let summary = card.summary, !summary.isEmpty {
