@@ -4,6 +4,7 @@ struct ChatView: View {
     @ObservedObject var appModel: AppModel
     @ObservedObject var runtime: RuntimeManager
     @FocusState private var inputFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Send when draft ready; Stop is always available while streaming.
     private var canSend: Bool {
@@ -40,17 +41,17 @@ struct ChatView: View {
                     .strokeBorder(ConduitTheme.outline, lineWidth: 1)
                     .frame(width: 52, height: 52)
                 Image(systemName: "text.bubble")
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.title2)
                     .foregroundStyle(ConduitTheme.ink)
             }
             VStack(spacing: 8) {
                 ConduitEyebrow(text: "Chat")
                 Text(appModel.activeObjective == nil ? "Ask about your work" : "Continue the objective")
-                    .font(.system(size: 16, weight: .regular))
+                    .font(.title3)
                     .foregroundStyle(ConduitTheme.ink)
                     .tracking(-0.3)
                 Text(emptyHint)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                     .foregroundStyle(ConduitTheme.body)
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
@@ -86,7 +87,7 @@ struct ChatView: View {
             inputFocused = true
         } label: {
             Text(text)
-                .font(.system(size: 12, weight: .regular))
+                .font(.callout)
                 .foregroundStyle(ConduitTheme.ink)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
@@ -115,7 +116,7 @@ struct ChatView: View {
                             ProgressView().controlSize(.mini)
                                 .accessibilityHidden(true)
                             Text("Thinking…")
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundStyle(ConduitTheme.fgTertiary)
                         }
                         .padding(.leading, 4)
@@ -136,7 +137,7 @@ struct ChatView: View {
     }
 
     private func scrollToEnd(_ proxy: ScrollViewProxy) {
-        let anim: Animation? = ConduitTheme.reduceMotion() ? nil : .easeOut(duration: 0.12)
+        let anim: Animation? = reduceMotion ? nil : .easeOut(duration: 0.12)
         if appModel.isStreaming {
             withAnimation(anim) {
                 proxy.scrollTo("streaming", anchor: .bottom)
@@ -157,13 +158,13 @@ struct ChatView: View {
                     Image(systemName: "key.fill")
                         .foregroundStyle(ConduitTheme.warning)
                     Text("Add a \(appModel.effectiveIdentity.displayName) key in Settings.")
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundStyle(ConduitTheme.fgSecondary)
                     Spacer()
                     Button("Settings") {
                         appModel.selectedTab = .settings
                     }
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.caption)
                     .buttonStyle(.plain)
                     .foregroundStyle(ConduitTheme.ink)
                 }
@@ -179,7 +180,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 TextField("Message…", text: $appModel.draft, axis: .vertical)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 13))
+                    .font(.body)
                     .lineLimit(1...6)
                     .foregroundStyle(ConduitTheme.ink)
                     .padding(.horizontal, 12)
@@ -225,7 +226,7 @@ private struct MessageBubble: View {
                     .tracking(ConduitTheme.monoTracking)
 
                 Text(displayContent)
-                    .font(.system(size: 13))
+                    .font(.body)
                     .foregroundStyle(ConduitTheme.fg)
                     .textSelection(.enabled)
                     .lineSpacing(2)

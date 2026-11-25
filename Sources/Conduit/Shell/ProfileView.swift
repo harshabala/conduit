@@ -18,7 +18,7 @@ struct ProfileView: View {
             VStack(alignment: .leading, spacing: ConduitTheme.space3) {
                 HStack {
                     Text(summary)
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .foregroundStyle(ConduitTheme.fgSecondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
@@ -27,13 +27,13 @@ struct ProfileView: View {
                         panel.expanded.toggle()
                     }
                     .buttonStyle(.plain)
-                    .font(.system(size: 12, weight: .medium))
+                    .font(.callout.weight(.medium))
                     .foregroundStyle(ConduitTheme.ink)
                     .accessibilityLabel(panel.expanded ? "Close profile questionnaire" : "Edit profile")
                 }
                 if let notice = appModel.profileNotice {
                     Text(notice)
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundStyle(ConduitTheme.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -45,7 +45,7 @@ struct ProfileView: View {
                         save()
                     }
                     Text("Saved as plain files in Application Support/Conduit/Profile. Stays on this Mac.")
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundStyle(ConduitTheme.mute)
                 }
             }
@@ -74,7 +74,7 @@ struct ProfileView: View {
                     .tracking(ConduitTheme.monoTracking)
                     .foregroundStyle(ConduitTheme.mute)
                 TextEditor(text: binding)
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .scrollContentBackground(.hidden)
                     .frame(minHeight: 90)
                     .padding(6)
@@ -83,7 +83,7 @@ struct ProfileView: View {
                     .accessibilityLabel(question.prompt)
                     .accessibilityHint(question.hint)
                 Text(question.hint)
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.mute)
             }
         } else {

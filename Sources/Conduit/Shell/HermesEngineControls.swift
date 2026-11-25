@@ -14,7 +14,7 @@ struct HermesEngineControls: View {
                     set: { appModel.setUseHermesEngine($0) }
                 )
             )
-            .font(.system(size: 12))
+            .font(.callout)
             .toggleStyle(.switch)
             .controlSize(.small)
 
@@ -25,7 +25,7 @@ struct HermesEngineControls: View {
                     set: { appModel.setHermesComputerUse($0) }
                 )
             )
-            .font(.system(size: 12))
+            .font(.callout)
             .toggleStyle(.switch)
             .controlSize(.small)
             .disabled(!appModel.useHermesEngine && appModel.selectedIdentity != .hermes)

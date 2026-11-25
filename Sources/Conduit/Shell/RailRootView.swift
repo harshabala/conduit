@@ -76,10 +76,10 @@ struct RailRootView: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(ConduitTheme.ink)
                 Text(action.title)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.fgSecondary)
                     .lineLimit(1)
             }
@@ -87,7 +87,7 @@ struct RailRootView: View {
             Button("Reject") {
                 appModel.rejectAction(id: action.id)
             }
-            .font(.system(size: 11, weight: .regular))
+            .font(.caption)
             .foregroundStyle(ConduitTheme.ink)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -100,7 +100,7 @@ struct RailRootView: View {
             Button("Approve") {
                 appModel.approveAction(id: action.id)
             }
-            .font(.system(size: 11, weight: .regular))
+            .font(.caption)
             .foregroundStyle(ConduitTheme.onPrimary)
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
@@ -125,7 +125,7 @@ struct RailRootView: View {
                 .foregroundStyle(ConduitTheme.mute)
                 .accessibilityHidden(true)
             Text(text)
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .lineLimit(2)
             Spacer(minLength: 4)
@@ -133,7 +133,7 @@ struct RailRootView: View {
                 appModel.actionFeedback = nil
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(ConduitTheme.mute)
             }
             .buttonStyle(.plain)
@@ -175,7 +175,7 @@ struct RailRootView: View {
                             .strokeBorder(ConduitTheme.outline, lineWidth: 1)
                             .frame(width: BrandAssets.railMarkPoints, height: BrandAssets.railMarkPoints)
                         Image(systemName: "bolt.horizontal")
-                            .font(.system(size: 16, weight: .regular))
+                            .font(.title3)
                             .foregroundStyle(ConduitTheme.ink)
                     }
                 }
@@ -184,7 +184,7 @@ struct RailRootView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text("Conduit")
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.headline.weight(.regular))
                     .foregroundStyle(ConduitTheme.ink)
                     .tracking(-0.3)
                 HStack(spacing: 6) {
@@ -195,7 +195,7 @@ struct RailRootView: View {
                         .foregroundStyle(ConduitTheme.mute)
                     if let title = appModel.activeObjective?.title {
                         Text(title)
-                            .font(.system(size: 11, weight: .regular))
+                            .font(.caption)
                             .foregroundStyle(ConduitTheme.mute)
                             .lineLimit(1)
                     }
@@ -236,7 +236,7 @@ struct RailRootView: View {
                     .tracking(ConduitTheme.monoTracking)
                     .foregroundStyle(ConduitTheme.ink)
                 Text("Switch in Settings")
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.body)
             }
             .padding(.horizontal, 10)
@@ -288,7 +288,7 @@ struct RailRootView: View {
         } label: {
             HStack(spacing: 4) {
                 Text(tab.title)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                 if showBadge {
                     Text("\(pendingCount)")
                         .font(ConduitTheme.monoCaption(9))
@@ -321,7 +321,7 @@ struct RailRootView: View {
             appModel.selectedTab = tab
         } label: {
             Image(systemName: tab.systemImage)
-                .font(.system(size: 13, weight: .regular))
+                .font(.body)
                 .foregroundStyle(selected ? ConduitTheme.onPrimary : ConduitTheme.body)
                 .frame(width: ConduitTheme.minHitTarget, height: ConduitTheme.minHitTarget)
                 .background(

@@ -41,22 +41,22 @@ struct SettingsView: View {
                     VStack(alignment: .leading, spacing: ConduitTheme.space3) {
                         HStack {
                             Text("Session")
-                                .font(.system(size: 12, weight: .regular))
+                                .font(.callout)
                                 .foregroundStyle(ConduitTheme.fgSecondary)
                             Spacer()
                             Text(appModel.sessionID)
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.system(.caption, design: .monospaced))
                                 .foregroundStyle(ConduitTheme.fgTertiary)
                                 .textSelection(.enabled)
                         }
                         Stepper(value: $appModel.runtimePort, in: 1024...65535) {
                             Text("Port \(appModel.runtimePort)")
-                                .font(.system(size: 13))
+                                .font(.body)
                         }
                         HStack(spacing: 6) {
                             StatusDot(status: appModel.status)
                             Text(appModel.statusDetail)
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundStyle(ConduitTheme.fgSecondary)
                                 .lineLimit(2)
                         }
@@ -75,7 +75,7 @@ struct SettingsView: View {
                     }
                     if let flash = appModel.settingsFlash {
                         Text(flash)
-                            .font(.system(size: 11, weight: .regular))
+                            .font(.caption)
                             .foregroundStyle(ConduitTheme.fgSecondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
@@ -93,10 +93,10 @@ struct SettingsView: View {
                 ConduitCard {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Privacy", systemImage: "lock.shield")
-                            .font(.system(size: 12, weight: .regular))
+                            .font(.callout)
                             .foregroundStyle(ConduitTheme.ink)
                         Text("Keys live in Keychain (ai.conduit.app). They are sent only to the local sidecar for the current request. The sidecar never writes them to disk.")
-                            .font(.system(size: 11, weight: .regular))
+                            .font(.caption)
                             .foregroundStyle(ConduitTheme.fgSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -105,7 +105,7 @@ struct SettingsView: View {
                 Button("Show onboarding again") {
                     appModel.resetOnboardingForDebug()
                 }
-                .font(.system(size: 11))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.fgTertiary)
                 .buttonStyle(.plain)
                 .padding(.top, 4)
@@ -129,15 +129,15 @@ struct SettingsView: View {
                                 .foregroundStyle(selected ? ConduitTheme.ink : ConduitTheme.mute)
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(id.displayName)
-                                    .font(.system(size: 13, weight: selected ? .medium : .regular))
+                                    .font(.body.weight(selected ? .medium : .regular))
                                     .foregroundStyle(ConduitTheme.ink)
                                 Text(id.shortBlurb)
-                                    .font(.system(size: 11, weight: .regular))
+                                    .font(.caption)
                                     .foregroundStyle(ConduitTheme.fgSecondary)
                             }
                             Spacer()
                             Text(ready ? "Ready" : "No key")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(ready ? ConduitTheme.success : ConduitTheme.mute)
                         }
                     }
@@ -170,7 +170,7 @@ struct SettingsView: View {
                         ? "No agent actions yet. Approvals and computer-use consent appear on Actions."
                         : "Risk, approvals, and evidence live on Actions. This is a summary only."
                 )
-                .font(.system(size: 11))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -184,7 +184,7 @@ struct SettingsView: View {
     private func metricChip(_ label: String, _ value: String) -> some View {
         VStack(spacing: 2) {
             Text(value)
-                .font(.system(size: 14, weight: .regular))
+                .font(.headline.weight(.regular))
                 .foregroundStyle(ConduitTheme.ink)
             Text(label.uppercased())
                 .font(ConduitTheme.monoCaption(9))
@@ -205,7 +205,7 @@ struct SettingsView: View {
         VStack(alignment: .leading, spacing: 4) {
             ConduitEyebrow(text: title)
             Text(subtitle)
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.mute)
         }
         .padding(.top, 4)

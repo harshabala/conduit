@@ -75,7 +75,7 @@ struct OnboardingView: View {
                             .strokeBorder(ConduitTheme.outline, lineWidth: 1)
                             .frame(width: BrandAssets.onboardingMarkPoints, height: BrandAssets.onboardingMarkPoints)
                         Image(systemName: "bolt.horizontal")
-                            .font(.system(size: 36, weight: .regular))
+                            .font(.largeTitle)
                             .foregroundStyle(ConduitTheme.ink)
                     }
                 }
@@ -85,11 +85,11 @@ struct OnboardingView: View {
             VStack(alignment: .leading, spacing: 8) {
                 ConduitEyebrow(text: "Conduit")
                 Text("Your work companion")
-                    .font(.system(size: 22, weight: .regular))
+                    .font(.title)
                     .foregroundStyle(ConduitTheme.ink)
                     .tracking(-0.5)
                 Text("Menu bar rail. Local runtime. Keys on this Mac only. Start with chat, grow into objectives and safe actions.")
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.body)
                     .foregroundStyle(ConduitTheme.body)
                     .fixedSize(horizontal: false, vertical: true)
                     .lineSpacing(3)
@@ -107,11 +107,11 @@ struct OnboardingView: View {
         VStack(alignment: .leading, spacing: ConduitTheme.space3) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Connect a model")
-                    .font(.system(size: 20, weight: .regular))
+                    .font(.title2)
                     .tracking(-0.3)
                     .foregroundStyle(ConduitTheme.ink)
                 Text("A key is optional. Add one now, or skip and add it later in Settings.")
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.body)
                     .foregroundStyle(ConduitTheme.fgSecondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -159,18 +159,18 @@ struct OnboardingView: View {
                     .fill(ConduitTheme.success.opacity(0.15))
                     .frame(width: 64, height: 64)
                 Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 34))
+                    .font(.largeTitle)
                     .foregroundStyle(ConduitTheme.success)
             }
             .padding(.top, ConduitTheme.space3)
 
             VStack(alignment: .leading, spacing: 8) {
                 Text(appModel.hasAnyIdentity ? "You’re set" : "You’re in")
-                    .font(.system(size: 22, weight: .regular))
+                    .font(.title)
                     .tracking(-0.3)
                     .foregroundStyle(ConduitTheme.ink)
                 Text(readyBlurb)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.body)
                     .foregroundStyle(ConduitTheme.fgSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .lineSpacing(3)
@@ -184,20 +184,20 @@ struct OnboardingView: View {
                             : "Add Grok in Settings",
                         systemImage: appModel.hasAnyIdentity ? "sparkles" : "key.fill"
                     )
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.body)
                     .foregroundStyle(ConduitTheme.ink)
                     Text(
                         appModel.hasAnyIdentity
                             ? appModel.selectedIdentity.shortBlurb
                             : "Work Fast accepts OpenAI-compatible keys — including xAI Grok. Open Settings → paste key + base URL → Save."
                     )
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                     .foregroundStyle(ConduitTheme.fgSecondary)
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 6) {
                         StatusDot(status: appModel.status)
                         Text(appModel.statusDetail)
-                            .font(.system(size: 11))
+                            .font(.caption)
                             .foregroundStyle(ConduitTheme.fgTertiary)
                             .lineLimit(2)
                     }
@@ -231,9 +231,9 @@ struct OnboardingView: View {
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(id.displayName)
-                            .font(.system(size: 12, weight: appModel.selectedIdentity == id ? .medium : .regular))
+                            .font(.callout.weight(appModel.selectedIdentity == id ? .medium : .regular))
                         Text(id.providerLabel)
-                            .font(.system(size: 11, weight: .regular))
+                            .font(.caption)
                             .foregroundStyle(
                                 appModel.selectedIdentity == id
                                     ? ConduitTheme.onPrimary.opacity(0.7)
@@ -272,7 +272,7 @@ struct OnboardingView: View {
     private func featureRow(icon: String, title: String, subtitle: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon)
-                .font(.system(size: 13, weight: .regular))
+                .font(.body)
                 .foregroundStyle(ConduitTheme.ink)
                 .frame(width: 28, height: 28)
                 .background(ConduitTheme.canvas)
@@ -283,10 +283,10 @@ struct OnboardingView: View {
                 )
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.body)
                     .foregroundStyle(ConduitTheme.ink)
                 Text(subtitle)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                     .foregroundStyle(ConduitTheme.fgSecondary)
             }
             Spacer(minLength: 0)
@@ -306,7 +306,7 @@ struct OnboardingView: View {
         VStack(spacing: 8) {
             if appModel.onboardingStep == .connect && !hasConnectKey {
                 Text("No key yet? Skip and add Grok/xAI under Settings anytime.")
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.fgTertiary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }

@@ -1,1 +1,2 @@
 Conduit impeccable audit log
+- uipro-swiftui: Migrated `PressableScaleStyle` (`ConduitTheme.swift`) and `scrollToEnd` (`ChatView.swift`) to reactive `@Environment(\.accessibilityReduceMotion)` returning `nil` animation when reduced motion is enabled, and migrated `ConduitTheme.monoCaption` plus direct `.font(.system(size: ...))` calls across all 11 Shell UI files to semantic Dynamic Type styles. Verified with `swift build` (succeeded; `swift test` blocked in CLT-only environment by missing `TestingMacros` plugin in `Tests/ConduitTests/TestSupport.swift`).

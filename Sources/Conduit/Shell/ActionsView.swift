@@ -8,7 +8,7 @@ struct ActionsView: View {
             LazyVStack(alignment: .leading, spacing: ConduitTheme.space3) {
                 if let feedback = appModel.actionFeedback {
                     Text(feedback)
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.caption)
                         .foregroundStyle(ConduitTheme.fgSecondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -34,10 +34,10 @@ struct ActionsView: View {
                         ConduitCard {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text(item.goalTitle)
-                                    .font(.system(size: 11))
+                                    .font(.caption)
                                     .foregroundStyle(ConduitTheme.mute)
                                 Text(item.question ?? item.stepTitle)
-                                    .font(.system(size: 13))
+                                    .font(.body)
                                     .foregroundStyle(ConduitTheme.ink)
                                     .fixedSize(horizontal: false, vertical: true)
                                 ConduitField(
@@ -98,7 +98,7 @@ struct ActionsView: View {
     private var safetyRulesBody: some View {
         ConduitCard {
             Text(RiskClass.policyBannerText)
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -179,25 +179,25 @@ struct ActionsView: View {
                     Image(systemName: action.kind.systemImage)
                         .foregroundStyle(ConduitTheme.body)
                     Text(action.title)
-                        .font(.system(size: 12, weight: .regular))
+                        .font(.callout)
                         .foregroundStyle(ConduitTheme.ink)
                     Spacer()
                     Text(action.status.rawValue)
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(statusColor(action.status))
                 }
                 Text("\(action.risk.displayName) · \(action.kind.displayName)")
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.fgTertiary)
                 if !action.evidence.isEmpty {
                     Text(action.evidence)
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundStyle(ConduitTheme.fgSecondary)
                         .textSelection(.enabled)
                 }
                 if let err = action.errorMessage, !err.isEmpty {
                     Text(err)
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundStyle(ConduitTheme.danger)
                 }
             }
@@ -224,10 +224,10 @@ struct ActionsView: View {
             HStack {
                 Image(systemName: icon)
                 Text(title)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                 Spacer()
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.mute)
             }
             .foregroundStyle(ConduitTheme.ink)
@@ -242,7 +242,7 @@ struct ActionsView: View {
     private func smallAction(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .padding(.horizontal, 12)
                 .frame(minHeight: ConduitTheme.minHitTarget)
                 .foregroundStyle(ConduitTheme.ink)
@@ -281,10 +281,10 @@ struct ApprovalCard: View {
                         .foregroundStyle(ConduitTheme.ink)
                 }
                 Text(action.title)
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.headline.weight(.regular))
                     .foregroundStyle(ConduitTheme.ink)
                 Text(action.detail)
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                     .foregroundStyle(ConduitTheme.body)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -295,7 +295,7 @@ struct ApprovalCard: View {
                         labeled("Plan step", String(step.prefix(12)))
                     }
                 }
-                .font(.system(size: 11))
+                .font(.caption)
 
                 HStack(spacing: 8) {
                     ConduitSecondaryButton(title: "Reject", action: onReject)

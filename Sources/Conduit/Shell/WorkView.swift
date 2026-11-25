@@ -33,7 +33,7 @@ struct WorkView: View {
                     ConduitCard {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("New objective")
-                                .font(.system(size: 13, weight: .regular))
+                                .font(.body)
                                 .foregroundStyle(ConduitTheme.ink)
                             createContent
                         }
@@ -42,15 +42,15 @@ struct WorkView: View {
 
                 ConduitCard {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Goals").font(.system(size: 13)).foregroundStyle(ConduitTheme.ink)
+                        Text("Goals").font(.body).foregroundStyle(ConduitTheme.ink)
                         Text("Runs in the background and asks you when it needs you. Demo data only until a real provider is connected.")
-                            .font(.system(size: 11)).foregroundStyle(ConduitTheme.mute)
+                            .font(.caption).foregroundStyle(ConduitTheme.mute)
                             .fixedSize(horizontal: false, vertical: true)
                         ConduitSecondaryButton(title: "Find PM roles (demo data)") {
                             appModel.startFindRolesGoal()
                         }
                         if let n = appModel.goalNotice {
-                            Text(n).font(.system(size: 11)).foregroundStyle(ConduitTheme.fgSecondary)
+                            Text(n).font(.caption).foregroundStyle(ConduitTheme.fgSecondary)
                         }
                     }
                 }
@@ -60,7 +60,7 @@ struct WorkView: View {
                         contextContent
                             .padding(.top, 8)
                     }
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.body)
                     .foregroundStyle(ConduitTheme.ink)
                     .tint(ConduitTheme.ink)
                 }
@@ -70,7 +70,7 @@ struct WorkView: View {
                         workModeContent
                             .padding(.top, 8)
                     }
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.body)
                     .foregroundStyle(ConduitTheme.ink)
                     .tint(ConduitTheme.ink)
                 }
@@ -81,7 +81,7 @@ struct WorkView: View {
                             recentListContent
                                 .padding(.top, 8)
                         }
-                        .font(.system(size: 13, weight: .regular))
+                        .font(.body)
                         .foregroundStyle(ConduitTheme.ink)
                         .tint(ConduitTheme.ink)
                     }
@@ -98,12 +98,12 @@ struct WorkView: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Label("Context", systemImage: "eye")
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                     .foregroundStyle(ConduitTheme.ink)
                 Spacer()
                 if appModel.sensingPaused {
                     Text("Paused")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(ConduitTheme.warning)
                 }
             }
@@ -114,12 +114,12 @@ struct WorkView: View {
                         .foregroundStyle(ConduitTheme.warning)
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Accessibility needed for window titles & Work Mode resize")
-                            .font(.system(size: 11))
+                            .font(.caption)
                             .foregroundStyle(ConduitTheme.fgSecondary)
                         Button("Open Accessibility prompt") {
                             FocusSensor.requestTrust()
                         }
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.caption)
                         .buttonStyle(.plain)
                         .foregroundStyle(ConduitTheme.ink)
                         .frame(minHeight: ConduitTheme.minHitTarget, alignment: .leading)
@@ -132,10 +132,10 @@ struct WorkView: View {
                     .foregroundStyle(ConduitTheme.body)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(focusSensor.context.appName)
-                        .font(.system(size: 13, weight: .regular))
+                        .font(.body)
                         .foregroundStyle(ConduitTheme.ink)
                     Text(focusSensor.context.displayLine)
-                        .font(.system(size: 11))
+                        .font(.caption)
                         .foregroundStyle(ConduitTheme.fgSecondary)
                         .lineLimit(2)
                 }
@@ -143,12 +143,12 @@ struct WorkView: View {
 
             if focusSensor.context.secureFieldActive {
                 Text("Secure field active — content not captured.")
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.warning)
             }
 
             Toggle("Pause sensing", isOn: $appModel.sensingPaused)
-                .font(.system(size: 12))
+                .font(.callout)
                 .toggleStyle(.switch)
                 .controlSize(.small)
                 .frame(minHeight: ConduitTheme.minHitTarget, alignment: .leading)
@@ -168,7 +168,7 @@ struct WorkView: View {
             focusSensor.setExcluded(set)
         } label: {
             Text(excluded ? "Include this app in sensing" : "Exclude this app from sensing")
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.ink)
                 .frame(maxWidth: .infinity, minHeight: ConduitTheme.minHitTarget, alignment: .leading)
                 .contentShape(Rectangle())
@@ -189,9 +189,9 @@ struct WorkView: View {
             } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "rectangle.split.2x1")
-                        .font(.system(size: 11))
+                        .font(.caption)
                     Text("Try Work Mode layout")
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.caption)
                 }
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .padding(.horizontal, 12)
@@ -209,7 +209,7 @@ struct WorkView: View {
                 workModeHintDismissed = true
             } label: {
                 Image(systemName: "xmark")
-                    .font(.system(size: 11, weight: .medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(ConduitTheme.mute)
                     .frame(width: ConduitTheme.minHitTarget, height: ConduitTheme.minHitTarget)
                     .contentShape(Rectangle())
@@ -227,17 +227,17 @@ struct WorkView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 Label("Work Mode", systemImage: "rectangle.split.2x1")
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                     .foregroundStyle(ConduitTheme.ink)
                 Spacer()
                 if workMode.isActive {
                     Text("Active")
-                        .font(.system(size: 11, weight: .medium))
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(ConduitTheme.success)
                 }
             }
             Text("Tiles Conduit on the left and a work app on the right.")
-                .font(.system(size: 11))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.fgSecondary)
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -256,7 +256,7 @@ struct WorkView: View {
 
             if let err = workMode.lastError, !err.isEmpty {
                 Text(err)
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.danger)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -271,7 +271,7 @@ struct WorkView: View {
             HStack(spacing: 6) {
                 Image(systemName: app.systemImage)
                 Text(app.name)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.caption)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: ConduitTheme.minHitTarget)
@@ -311,11 +311,11 @@ struct WorkView: View {
         ConduitCard {
             VStack(alignment: .leading, spacing: 6) {
                 Text("No active objective")
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.headline.weight(.regular))
                     .tracking(-0.3)
                     .foregroundStyle(ConduitTheme.ink)
                 Text("Create one below. Chat will ground replies in the objective and focused app context.")
-                    .font(.system(size: 12))
+                    .font(.callout)
                     .foregroundStyle(ConduitTheme.fgSecondary)
             }
         }
@@ -329,11 +329,11 @@ struct WorkView: View {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(obj.title)
-                            .font(.system(size: 15, weight: .regular))
+                            .font(.headline.weight(.regular))
                             .tracking(-0.3)
                             .foregroundStyle(ConduitTheme.ink)
                         Text(obj.status.displayName)
-                            .font(.system(size: 11, weight: .regular))
+                            .font(.caption)
                             .foregroundStyle(ConduitTheme.body)
                     }
                     Spacer()
@@ -352,16 +352,16 @@ struct WorkView: View {
                 }
                 if !obj.desiredOutcome.isEmpty {
                     Text(obj.desiredOutcome)
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .foregroundStyle(ConduitTheme.fgSecondary)
                 }
                 if let cur = obj.plan.currentStep {
                     Label(cur.description, systemImage: "arrow.right.circle.fill")
-                        .font(.system(size: 12, weight: .regular))
+                        .font(.callout)
                         .foregroundStyle(ConduitTheme.ink)
                 }
                 Text("Plan rev \(obj.plan.revision) · \(obj.plan.completedCount)/\(obj.plan.steps.count) done")
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.system(.caption, design: .monospaced))
                     .foregroundStyle(ConduitTheme.fgTertiary)
             }
         }
@@ -377,7 +377,7 @@ struct WorkView: View {
                 HStack(spacing: 8) {
                     TextField("Add step…", text: $appModel.draftPlanStep)
                         .textFieldStyle(.plain)
-                        .font(.system(size: 12))
+                        .font(.callout)
                         .padding(8)
                         .frame(minHeight: ConduitTheme.minHitTarget)
                         .background(ConduitTheme.bgMuted.opacity(0.7))
@@ -386,7 +386,7 @@ struct WorkView: View {
                         appModel.addCustomStep(appModel.draftPlanStep)
                         appModel.draftPlanStep = ""
                     }
-                    .font(.system(size: 12, weight: .regular))
+                    .font(.callout)
                     .buttonStyle(.plain)
                     .foregroundStyle(ConduitTheme.ink)
                     .frame(minWidth: ConduitTheme.minHitTarget, minHeight: ConduitTheme.minHitTarget)
@@ -416,11 +416,11 @@ struct WorkView: View {
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(step.description)
-                    .font(.system(size: 12, weight: active ? .medium : .regular))
+                    .font(.callout.weight(active ? .medium : .regular))
                     .strikethrough(step.status == .done || step.status == .skipped)
                     .foregroundStyle(stepTextColor(step.status))
                 Text("\(step.owner.rawValue) · \(step.riskClass.displayName)")
-                    .font(.system(size: 11))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.fgTertiary)
             }
             Spacer(minLength: 0)
@@ -488,17 +488,17 @@ struct WorkView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(obj.title)
-                                .font(.system(size: 12, weight: selected ? .medium : .regular))
+                                .font(.callout.weight(selected ? .medium : .regular))
                                 .foregroundStyle(ConduitTheme.ink)
                                 .lineLimit(1)
                             Text(obj.status.displayName)
-                                .font(.system(size: 11))
+                                .font(.caption)
                                 .foregroundStyle(ConduitTheme.fgTertiary)
                         }
                         Spacer()
                         if selected {
                             Image(systemName: "checkmark")
-                                .font(.system(size: 11, weight: .medium))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(ConduitTheme.ink)
                         }
                     }

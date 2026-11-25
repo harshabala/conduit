@@ -116,7 +116,7 @@ struct SuperView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         ConduitEyebrow(text: "Last output")
                         Text(panel.log)
-                            .font(.system(size: 11, design: .monospaced))
+                            .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(ConduitTheme.fgSecondary)
                             .textSelection(.enabled)
                     }
@@ -135,16 +135,16 @@ struct SuperView: View {
         VStack(alignment: .leading, spacing: 8) {
             ConduitEyebrow(text: "Advanced")
             Text("Optional engines")
-                .font(.system(size: 16, weight: .regular))
+                .font(.title3)
                 .tracking(-0.3)
                 .foregroundStyle(ConduitTheme.ink)
             Text("Deeper agent runs, computer use, and day journal. Daily work stays on Work and Chat.")
-                .font(.system(size: 12, weight: .regular))
+                .font(.callout)
                 .foregroundStyle(ConduitTheme.body)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Text(panel.statusText)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.fgTertiary)
                     .lineLimit(1)
                 Spacer()
@@ -153,7 +153,7 @@ struct SuperView: View {
                         await panel.refresh(client: runtime.sidecarClient, force: true)
                     }
                 }
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.ink)
                 .buttonStyle(.plain)
                 .disabled(panel.busy)
@@ -172,10 +172,10 @@ struct SuperView: View {
     private func enginePill(_ name: String, _ ok: Bool, _ sub: String) -> some View {
         VStack(spacing: 4) {
             Text(name)
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.ink)
             Text(sub)
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ok ? ConduitTheme.success : ConduitTheme.mute)
         }
         .frame(maxWidth: .infinity)
@@ -192,7 +192,7 @@ struct SuperView: View {
         ConduitCard {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Agent & computer use")
-                    .font(.system(size: 14, weight: .regular))
+                    .font(.headline.weight(.regular))
                     .tracking(-0.3)
                     .foregroundStyle(ConduitTheme.ink)
                 Text(
@@ -200,12 +200,12 @@ struct SuperView: View {
                         ? "Computer use is available. macOS will ask for Accessibility and Screen Recording once."
                         : "Computer use needs a one-time driver setup. Chat still works without it."
                 )
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
                 Text("Switch agent and computer use in Settings.")
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.fgSecondary)
                     .fixedSize(horizontal: false, vertical: true)
 
@@ -241,7 +241,7 @@ struct SuperView: View {
                     // Rail banner (visible after tab switch); settingsFlash only shows on Settings
                     appModel.actionFeedback = "Full agent selected for Chat"
                 }
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.ink)
                 .buttonStyle(.plain)
                 .disabled(!panel.hermesOK)
@@ -254,7 +254,7 @@ struct SuperView: View {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("Day journal")
-                        .font(.system(size: 14, weight: .regular))
+                        .font(.headline.weight(.regular))
                         .tracking(-0.3)
                         .foregroundStyle(ConduitTheme.ink)
                     Spacer()
@@ -263,7 +263,7 @@ struct SuperView: View {
                             await panel.loadDayflow(client: runtime.sidecarClient)
                         }
                     }
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.ink)
                     .buttonStyle(.plain)
                 }
@@ -273,30 +273,30 @@ struct SuperView: View {
                         ? "Timeline from your day journal when available."
                         : panel.dayflowMessage
                 )
-                .font(.system(size: 11, weight: .regular))
+                .font(.caption)
                 .foregroundStyle(ConduitTheme.fgSecondary)
                 .fixedSize(horizontal: false, vertical: true)
 
                 if panel.cards.isEmpty {
                     Text("No journal cards yet. Capture a day in your day journal app, then refresh.")
-                        .font(.system(size: 11, weight: .regular))
+                        .font(.caption)
                         .foregroundStyle(ConduitTheme.fgTertiary)
                 } else {
                     ForEach(panel.cards.prefix(6)) { card in
                         VStack(alignment: .leading, spacing: 2) {
                             HStack {
                                 Text(card.title ?? "Untitled")
-                                    .font(.system(size: 12, weight: .regular))
+                                    .font(.callout)
                                     .foregroundStyle(ConduitTheme.ink)
                                     .lineLimit(1)
                                 Spacer()
                                 Text("\(card.start ?? "")-\(card.end ?? "")")
-                                    .font(.system(size: 11, design: .monospaced))
+                                    .font(.system(.caption, design: .monospaced))
                                     .foregroundStyle(ConduitTheme.fgTertiary)
                             }
                             if let summary = card.summary, !summary.isEmpty {
                                 Text(summary)
-                                    .font(.system(size: 11, weight: .regular))
+                                    .font(.caption)
                                     .foregroundStyle(ConduitTheme.fgSecondary)
                                     .lineLimit(2)
                             }

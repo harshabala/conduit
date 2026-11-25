@@ -89,14 +89,15 @@ enum ConduitTheme {
     }
 
     static var pressAnimation: Animation {
-        reduceMotion() ? .easeOut(duration: 0.01) : .easeOut(duration: pressDuration)
+        .easeOut(duration: pressDuration)
     }
 
     // MARK: Type helpers
 
     /// Section mono eyebrow (Geist Mono substitute: SF Mono, uppercase tracked)
     static func monoCaption(_ size: CGFloat = 11) -> Font {
-        .system(size: size, weight: .regular, design: .monospaced)
+        let style: Font.TextStyle = size <= 10 ? .caption2 : (size <= 11 ? .caption : .footnote)
+        return .system(style, design: .monospaced)
     }
 
     static let monoTracking: CGFloat = 1.2
@@ -150,15 +151,16 @@ struct ConduitCard<Content: View>: View {
 
 struct PressableScaleStyle: ButtonStyle {
     var enabled: Bool = true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .scaleEffect(
-                configuration.isPressed && enabled && !ConduitTheme.reduceMotion()
+                configuration.isPressed && enabled && !reduceMotion
                     ? ConduitTheme.pressScale
                     : 1
             )
-            .animation(ConduitTheme.pressAnimation, value: configuration.isPressed)
+            .animation(reduceMotion ? nil : ConduitTheme.pressAnimation, value: configuration.isPressed)
             .opacity(enabled ? 1 : 0.45)
     }
 }
@@ -190,7 +192,7 @@ struct ConduitPrimaryButton: View {
                         .accessibilityHidden(true)
                 }
                 Text(title)
-                    .font(.system(size: 13, weight: .regular))
+                    .font(.body)
             }
             .frame(maxWidth: .infinity)
             .frame(minHeight: ConduitTheme.minHitTarget)
@@ -222,7 +224,7 @@ struct ConduitSecondaryButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: .regular))
+                .font(.body)
                 .frame(maxWidth: .infinity)
                 .frame(minHeight: ConduitTheme.minHitTarget)
                 .padding(.horizontal, 14)
@@ -261,7 +263,7 @@ struct ConduitField: View {
                 }
             }
             .textFieldStyle(.plain)
-            .font(.system(size: 13, weight: .regular))
+            .font(.body)
             .foregroundStyle(ConduitTheme.ink)
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -280,7 +282,7 @@ struct ConduitField: View {
             .modifier(ConduitFieldAccessibility(help: help, text: text, isSecure: isSecure))
             if let help {
                 Text(help)
-                    .font(.system(size: 11, weight: .regular))
+                    .font(.caption)
                     .foregroundStyle(ConduitTheme.mute)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
@@ -335,7 +337,7 @@ struct SendIconButton: View {
                         )
                     )
                 Image(systemName: isStreaming ? "stop.fill" : "arrow.up")
-                    .font(.system(size: 14, weight: .medium))
+                    .font(.headline.weight(.medium))
                     .foregroundStyle(glyphColor)
             }
             .frame(width: ConduitTheme.minHitTarget, height: ConduitTheme.minHitTarget)
