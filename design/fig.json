@@ -1,0 +1,6 @@
+{"product": "Conduit", "slug": "conduit",
+ "roles": {"bg": "ConduitTheme.canvas", "surface": "ConduitTheme.canvasCard", "ink": "ConduitTheme.ink", "muted": "ConduitTheme.mute",
+           "accent": "ConduitTheme.accentSunset", "border": "ConduitTheme.hairline", "danger": "ConduitTheme.danger", "success": "ConduitTheme.success"},
+ "screens": [{"title": "Menu bar popup", "path": "assets/conduit-menubar-popup.png"},
+             {"title": "Icon modes", "path": "assets/conduit-icon-modes.png"}],
+ "states": []}

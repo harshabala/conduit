@@ -1,0 +1,29 @@
+{
+  "$description": "SwiftUI animation tokens and every reduce-motion check in the app sources.",
+  "keyframes": {},
+  "motion_tokens": {
+    "ConduitTheme.easeOut": {
+      "$type": "transition",
+      "$value": "Animation.easeOut(duration: 0.18)",
+      "duration": "0.18s",
+      "easing": "easeOut",
+      "source": "Sources/Conduit/Shell/ConduitTheme.swift:78"
+    },
+    "ConduitTheme.pressAnimation": {
+      "$type": "transition",
+      "$value": ".easeOut(duration: pressDuration)",
+      "easing": "easeOut",
+      "source": "Sources/Conduit/Shell/ConduitTheme.swift:91"
+    }
+  },
+  "reduced_motion_sources": [
+    "Sources/Conduit/Shell/ChatView.swift:7",
+    "Sources/Conduit/Shell/ChatView.swift:140",
+    "Sources/Conduit/Shell/ConduitTheme.swift:83",
+    "Sources/Conduit/Shell/ConduitTheme.swift:84",
+    "Sources/Conduit/Shell/ConduitTheme.swift:88",
+    "Sources/Conduit/Shell/ConduitTheme.swift:154",
+    "Sources/Conduit/Shell/ConduitTheme.swift:159",
+    "Sources/Conduit/Shell/ConduitTheme.swift:163"
+  ]
+}
