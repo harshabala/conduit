@@ -35,7 +35,10 @@ fastlane/test_output
 
 # Environment / secrets
 .env
-.env.local
+.env.*
+!.env.example
+*.pem
+*.key
 *.p12
 *.mobileprovision
 
@@ -67,3 +70,18 @@ vendor/
 data/app-state.json
 data/app-state.json.lock
 storage/logs/
+
+# Local agent / tool folders
+.claude/
+.worktrees/
+.worktrees*/
+.aistudio/
+.brand-preview/
+
+# Python tooling
+.venv/
+.ruff_cache/
+.pytest_cache/
+
+# Logs
+*.log

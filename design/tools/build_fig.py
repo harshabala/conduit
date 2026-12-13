@@ -41,13 +41,25 @@ def load_images(tmp: Path) -> list[dict]:
                 print(f"missing image, skipped: {item['path']}", file=sys.stderr)
                 continue
             dst = tmp / f"{group}-{i}.png"
-            subprocess.run(["sips", "-s", "format", "png", "-Z", "1440", str(src), "--out", str(dst)],
-                           check=True, capture_output=True)
-            info = subprocess.run(["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(dst)],
-                                  check=True, capture_output=True, text=True).stdout.split()
+            subprocess.run(
+                ["sips", "-s", "format", "png", "-Z", "1440", str(src), "--out", str(dst)],
+                check=True,
+                capture_output=True,
+            )
+            info = subprocess.run(
+                ["sips", "-g", "pixelWidth", "-g", "pixelHeight", str(dst)], check=True, capture_output=True, text=True
+            ).stdout.split()
             w, h = int(info[info.index("pixelWidth:") + 1]), int(info[info.index("pixelHeight:") + 1])
-            out.append({"group": group, "title": item["title"], "path": item["path"], "w": w, "h": h,
-                        "b64": base64.b64encode(dst.read_bytes()).decode()})
+            out.append(
+                {
+                    "group": group,
+                    "title": item["title"],
+                    "path": item["path"],
+                    "w": w,
+                    "h": h,
+                    "b64": base64.b64encode(dst.read_bytes()).decode(),
+                }
+            )
     return out
 
 
@@ -478,16 +490,24 @@ return { pages: figma.root.children.map(p => p.name), colours: colorTokens.lengt
 with tempfile.TemporaryDirectory() as tmp:
     tmp_path = Path(tmp)
     imgs = load_images(tmp_path)
-    js = (JS.replace("__TOKENS__", json.dumps(tokens)).replace("__MOTION__", json.dumps(motion))
-          .replace("__CFG__", json.dumps(cfg)).replace("__IMGS__", json.dumps(imgs)))
+    js = (
+        JS.replace("__TOKENS__", json.dumps(tokens))
+        .replace("__MOTION__", json.dumps(motion))
+        .replace("__CFG__", json.dumps(cfg))
+        .replace("__IMGS__", json.dumps(imgs))
+    )
     init = tmp_path / "init.html"
     init.write_text("<div>init</div>", encoding="utf-8")
     if fig_path.exists():
         fig_path.unlink()
-    subprocess.run(["openpencil", "import", "--no-icon-names", str(init), "-o", str(fig_path), "--pageName", "Tokens"],
-                   check=True, capture_output=True)
-    res = subprocess.run(["openpencil", "eval", str(fig_path), "-w", "--stdin"], input=js, text=True,
-                         capture_output=True)
+    subprocess.run(
+        ["openpencil", "import", "--no-icon-names", str(init), "-o", str(fig_path), "--pageName", "Tokens"],
+        check=True,
+        capture_output=True,
+    )
+    res = subprocess.run(
+        ["openpencil", "eval", str(fig_path), "-w", "--stdin"], input=js, text=True, capture_output=True
+    )
     print(res.stdout[-1500:])
     if res.returncode:
         print(res.stderr[-3000:], file=sys.stderr)
