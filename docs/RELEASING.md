@@ -21,4 +21,4 @@ No release has been made. This is the checklist for the owner; items marked (own
 6. Tag `v<VERSION>` and publish the notarized zip (owner decision).
 
 ## Missing for distribution
-LICENSE (owner choice), signing identity, notarization credentials, Sparkle or other update channel (none today).
+Signing identity, notarization credentials, Sparkle or other update channel (none today).
