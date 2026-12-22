@@ -25,18 +25,37 @@ token_files = [repo / p for p in sys.argv[3:]]
 
 # Approximate macOS system colours (light, dark). Marked as system in the output so nobody treats them as brand values.
 SYSTEM = {
-    "windowBackgroundColor": ("#ECECEC", "#1E1E1E"), "controlBackgroundColor": ("#FFFFFF", "#1E1E1E"),
-    "labelColor": ("#000000D9", "#FFFFFFD9"), "secondaryLabelColor": ("#00000080", "#FFFFFF8C"),
-    "tertiaryLabelColor": ("#00000042", "#FFFFFF40"), "separatorColor": ("#0000001A", "#FFFFFF1A"),
-    "systemRed": ("#FF3B30", "#FF453A"), "systemGreen": ("#28CD41", "#32D74B"), "systemOrange": ("#FF9500", "#FF9F0A"),
-    "systemBlue": ("#007AFF", "#0A84FF"), "systemYellow": ("#FFCC00", "#FFD60A"), "systemGray": ("#8E8E93", "#98989D"),
-    "controlAccentColor": ("#007AFF", "#0A84FF"), "textBackgroundColor": ("#FFFFFF", "#1E1E1E"),
-    "underPageBackgroundColor": ("#E5E5E5", "#282828"), "quaternaryLabelColor": ("#00000019", "#FFFFFF19"),
+    "windowBackgroundColor": ("#ECECEC", "#1E1E1E"),
+    "controlBackgroundColor": ("#FFFFFF", "#1E1E1E"),
+    "labelColor": ("#000000D9", "#FFFFFFD9"),
+    "secondaryLabelColor": ("#00000080", "#FFFFFF8C"),
+    "tertiaryLabelColor": ("#00000042", "#FFFFFF40"),
+    "separatorColor": ("#0000001A", "#FFFFFF1A"),
+    "systemRed": ("#FF3B30", "#FF453A"),
+    "systemGreen": ("#28CD41", "#32D74B"),
+    "systemOrange": ("#FF9500", "#FF9F0A"),
+    "systemBlue": ("#007AFF", "#0A84FF"),
+    "systemYellow": ("#FFCC00", "#FFD60A"),
+    "systemGray": ("#8E8E93", "#98989D"),
+    "controlAccentColor": ("#007AFF", "#0A84FF"),
+    "textBackgroundColor": ("#FFFFFF", "#1E1E1E"),
+    "underPageBackgroundColor": ("#E5E5E5", "#282828"),
+    "quaternaryLabelColor": ("#00000019", "#FFFFFF19"),
 }
 # macOS text-style point sizes and default weights.
-STYLES = {"largeTitle": (26, "regular"), "title": (22, "regular"), "title2": (17, "regular"), "title3": (15, "regular"),
-          "headline": (13, "bold"), "subheadline": (11, "regular"), "body": (13, "regular"), "callout": (12, "regular"),
-          "footnote": (10, "regular"), "caption": (10, "regular"), "caption2": (10, "regular")}
+STYLES = {
+    "largeTitle": (26, "regular"),
+    "title": (22, "regular"),
+    "title2": (17, "regular"),
+    "title3": (15, "regular"),
+    "headline": (13, "bold"),
+    "subheadline": (11, "regular"),
+    "body": (13, "regular"),
+    "callout": (12, "regular"),
+    "footnote": (10, "regular"),
+    "caption": (10, "regular"),
+    "caption2": (10, "regular"),
+}
 
 
 def hx(r, g, b, a=1.0):
@@ -125,25 +144,43 @@ def resolve_color(expr, owner):
 
 def font(expr):
     if m := re.search(r"Font\.system\(size: ([\d.]+)(?:, weight: \.(\w+))?(?:, design: \.(\w+))?\)", expr):
-        return {"fontSize": f"{m.group(1)}pt", "fontWeight": m.group(2) or "regular", "fontFamily": m.group(3) or "system"}
+        return {
+            "fontSize": f"{m.group(1)}pt",
+            "fontWeight": m.group(2) or "regular",
+            "fontFamily": m.group(3) or "system",
+        }
     if m := re.search(r"Font\.system\(\.(\w+)(?:, design: \.(\w+))?(?:, weight: \.(\w+))?\)", expr):
         size, weight = STYLES.get(m.group(1), (13, "regular"))
-        return {"fontSize": f"{size}pt", "fontWeight": m.group(3) or weight, "fontFamily": m.group(2) or "system",
-                "textStyle": m.group(1)}
+        return {
+            "fontSize": f"{size}pt",
+            "fontWeight": m.group(3) or weight,
+            "fontFamily": m.group(2) or "system",
+            "textStyle": m.group(1),
+        }
     if m := re.fullmatch(r"(?:Font)?\.(\w+)(?:\.weight\(\.(\w+)\))?", expr.strip()):
         if m.group(1) in STYLES:
             size, weight = STYLES[m.group(1)]
-            return {"fontSize": f"{size}pt", "fontWeight": m.group(2) or weight, "fontFamily": "system",
-                    "textStyle": m.group(1)}
+            return {
+                "fontSize": f"{size}pt",
+                "fontWeight": m.group(2) or weight,
+                "fontFamily": "system",
+                "textStyle": m.group(1),
+            }
     return None
 
 
 def animation(expr):
     e = re.sub(r"\s*\*\s*\w+", "", expr)  # drop "* scale"
     if m := re.search(r"\.spring\(response: ([\d.]+), dampingFraction: ([\d.]+)\)", e):
-        return {"easing": "spring", "response": f"{m.group(1)}s", "dampingFraction": m.group(2),
-                "duration": f"{m.group(1)}s"}
-    if m := re.search(r"\.(spring|snappy|smooth|bouncy)\(duration: ([\d.]+)(?:, (?:extraBounce|bounce): ([\d.-]+))?\)", e):
+        return {
+            "easing": "spring",
+            "response": f"{m.group(1)}s",
+            "dampingFraction": m.group(2),
+            "duration": f"{m.group(1)}s",
+        }
+    if m := re.search(
+        r"\.(spring|snappy|smooth|bouncy)\(duration: ([\d.]+)(?:, (?:extraBounce|bounce): ([\d.-]+))?\)", e
+    ):
         return {"easing": m.group(1), "duration": f"{m.group(2)}s", "bounce": m.group(3) or "0"}
     if m := re.search(r"\.(easeInOut|easeOut|easeIn|linear)\(duration: ([\d.]+)\)", e):
         out = {"easing": m.group(1), "duration": f"{m.group(2)}s"}
@@ -170,7 +207,10 @@ for tf in token_files:
             stack.pop()
         owner = ".".join(scope) if scope else "Global"
         src = f"{rel}:{no}"
-        d = re.match(r"\s*(?:public\s+)?(?:nonisolated\(unsafe\)\s+)?static (?:let|var) (\w+)(?:\s*:\s*([\w.]+))?\s*(=|\{)\s*(.*)$", line)
+        d = re.match(
+            r"\s*(?:public\s+)?(?:nonisolated\(unsafe\)\s+)?static (?:let|var) (\w+)(?:\s*:\s*([\w.]+))?\s*(=|\{)\s*(.*)$",
+            line,
+        )
         if not d:
             continue
         name, typ, how, rest = d.groups()
@@ -178,7 +218,7 @@ for tf in token_files:
         expr = rest.rstrip("}").strip() if how == "{" else rest.strip()
         if how == "{" and not expr:  # multi-line body: take the first return or expression line
             body, bd = [], 1
-            for nxt in lines[no: no + 20]:
+            for nxt in lines[no : no + 20]:
                 code = nxt.split("//")[0].strip()
                 body.append(code)
                 bd += code.count("{") - code.count("}")
@@ -189,23 +229,38 @@ for tf in token_files:
         if typ in ("CGFloat", "Double", "TimeInterval") or (typ is None and re.fullmatch(r"[\d.]+", expr)):
             if re.fullmatch(r"[\d.]+", expr):
                 unit = "s" if typ == "TimeInterval" or "uration" in name else ("" if typ == "Double" else "pt")
-                tokens[key] = {"$type": "dimension" if unit == "pt" else "number", "$value": f"{expr}{unit}", "source": src}
+                tokens[key] = {
+                    "$type": "dimension" if unit == "pt" else "number",
+                    "$value": f"{expr}{unit}",
+                    "source": src,
+                }
             continue
         if typ == "Animation" or expr.startswith(("Animation.", ".spring", ".easeInOut", ".easeOut")):
             a = animation(expr)
             if a:
                 motion[key] = {"$type": "transition", "$value": " ".join(expr.split()), **a, "source": src}
             continue
-        if "Font" in (typ or "") or expr.startswith(("Font.", ".system(")) or (owner.endswith(("Typography", "Font", "Type")) and font(expr)):
+        if (
+            "Font" in (typ or "")
+            or expr.startswith(("Font.", ".system("))
+            or (owner.endswith(("Typography", "Font", "Type")) and font(expr))
+        ):
             f = font(expr)
             if f:
                 tokens[key] = {"$type": "typography", "$value": f, "source": src}
             continue
         if m := re.search(r"Shadow\(color: (.+?), radius: ([\d.]+),\s*x: ([\d.-]+), y: ([\d.-]+)\)", expr):
             c = resolve_color(m.group(1).replace(".black", "Color.black").replace("ColorColor", "Color"), owner)
-            tokens[key] = {"$type": "shadow", "$value": {"color": c[0] if c else m.group(1), "blur": f"{m.group(2)}pt",
-                                                          "offsetX": f"{m.group(3)}pt", "offsetY": f"{m.group(4)}pt"},
-                           "source": src}
+            tokens[key] = {
+                "$type": "shadow",
+                "$value": {
+                    "color": c[0] if c else m.group(1),
+                    "blur": f"{m.group(2)}pt",
+                    "offsetX": f"{m.group(3)}pt",
+                    "offsetY": f"{m.group(4)}pt",
+                },
+                "source": src,
+            }
             continue
         if typ in ("NSColor", "Bool") or expr.startswith(("NSColor", "NSWorkspace")):
             continue  # AppKit mirrors of the SwiftUI colours, and runtime flags
@@ -220,27 +275,50 @@ for tf in token_files:
                     tok["note"] = note
                 tokens[key] = tok
             elif "Color" in expr or typ == "Color":
-                tokens[key] = {"$type": "color", "$value": " ".join(expr.split()), "source": src,
-                               "note": "unresolved Swift expression"}
+                tokens[key] = {
+                    "$type": "color",
+                    "$value": " ".join(expr.split()),
+                    "source": src,
+                    "note": "unresolved Swift expression",
+                }
 
 reduced = []
 for f in sorted(swift_root.rglob("*.swift")):
     if ".build" in f.parts:
         continue
-    for no, l in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
-        if re.search(r"accessibilityReduceMotion|reduceMotion|ReduceMotion", l):
+    for no, src_line in enumerate(f.read_text(encoding="utf-8", errors="ignore").splitlines(), 1):
+        if re.search(r"accessibilityReduceMotion|reduceMotion|ReduceMotion", src_line):
             reduced.append(f"{f.relative_to(repo).as_posix()}:{no}")
 
 design = repo / "design"
 design.mkdir(exist_ok=True)
-(design / "tokens.json").write_text(json.dumps({
-    "$description": "Design tokens extracted from SwiftUI sources. Dark is the base value; light is a mode.",
-    "$schema": "https://design-tokens.github.io/community-group/format/",
-    "tokens": tokens}, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-(design / "motion.json").write_text(json.dumps({
-    "$description": "SwiftUI animation tokens and every reduce-motion check in the app sources.",
-    "keyframes": {}, "motion_tokens": motion, "reduced_motion_sources": reduced}, indent=2, sort_keys=True) + "\n",
-    encoding="utf-8")
+(design / "tokens.json").write_text(
+    json.dumps(
+        {
+            "$description": "Design tokens extracted from SwiftUI sources. Dark is the base value; light is a mode.",
+            "$schema": "https://design-tokens.github.io/community-group/format/",
+            "tokens": tokens,
+        },
+        indent=2,
+        sort_keys=True,
+    )
+    + "\n",
+    encoding="utf-8",
+)
+(design / "motion.json").write_text(
+    json.dumps(
+        {
+            "$description": "SwiftUI animation tokens and every reduce-motion check in the app sources.",
+            "keyframes": {},
+            "motion_tokens": motion,
+            "reduced_motion_sources": reduced,
+        },
+        indent=2,
+        sort_keys=True,
+    )
+    + "\n",
+    encoding="utf-8",
+)
 kinds: dict[str, int] = {}
 for t in tokens.values():
     kinds[t["$type"]] = kinds.get(t["$type"], 0) + 1
